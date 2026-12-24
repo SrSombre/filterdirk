@@ -19,7 +19,7 @@ Every control is described in the [manual](MANUAL.md). The same manual, with sou
 
 ## Five minutes with it
 
-1. Patch any sound into **IN** and take **L** and **R** out. You hear it through sixteen band-pass filters that add back up to the original.
+1. Patch any sound into **IN** and take **L** and **R** out to Rack's Audio module, with a device chosen there. You hear it through sixteen band-pass filters that add back up to the original.
 2. Turn **WIDTH** down and move **SCAN**: a window slides over the bands.
 3. Drag across the display. That draws shape A. Pick B, C or D under the pad and draw those too.
 4. Drag the dot in the **morph pad** to glide between the four shapes.
@@ -28,7 +28,7 @@ Every control is described in the [manual](MANUAL.md). The same manual, with sou
 7. Add **Seq**, click a few step buttons, set CARRIER to OSC: the bands play an arpeggio over fifths and octaves.
 8. Add **Pan** and turn SCATTER up: every band starts to drift on its own.
 
-Or open one of the [example patches](patches/). The first four use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
+No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself. Or open one of the [example patches](patches/). The first four use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
 
 | Patch | What you hear |
 |---|---|
