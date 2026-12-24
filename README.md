@@ -15,7 +15,7 @@ Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that
 
 All four are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
 
-Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk).
+Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk). There you can also play the instrument in your browser, on music by [Nachtvorst](https://www.instagram.com/nachtvorstmusic/).
 
 ## Five minutes with it
 
@@ -124,4 +124,4 @@ To add a satellite, start at the comment at the top of [`src/Satellite.hpp`](src
 
 Free to use, for any music. The source code is GPL-3.0-or-later. The panel design is CC BY-NC-ND 4.0, and a changed version of the plugin needs its own name and look. The bundled typefaces are under the SIL Open Font License. Details in [LICENSING.md](LICENSING.md).
 
-Made by Dirk Scholten, who plays it live as half of [Nachtvorst](https://www.instagram.com/nachtvorstmusic/). Changes per release are in the [changelog](CHANGELOG.md).
+Made by Dirk Scholten. Changes per release are in the [changelog](CHANGELOG.md).
