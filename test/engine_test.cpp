@@ -1,0 +1,820 @@
+// Offline unit tests for everything under src/dsp. Build and run with `make test`.
+// They measure rather than listen, need no Rack, and print the measured value
+// next to every check so a failure says how far off it is.
+#include "../src/dsp/BandSequencer.hpp"
+#include "../src/dsp/FilterBankEngine.hpp"
+#include "../src/dsp/PanPattern.hpp"
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <vector>
+
+using namespace fd;
+
+namespace {
+
+const float SAMPLE_RATE = 48000.f;
+int failures = 0;
+
+void check(bool ok, const char* format, ...) {
+    char text[256];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    std::printf("  [%s] %s\n", ok ? "ok" : "FAIL", text);
+    if (!ok) failures++;
+}
+void section(const char* title) { std::printf("%s\n", title); }
+float decibels(double ratio) { return (float)(20. * std::log10(ratio < 1e-12 ? 1e-12 : ratio)); }
+
+// ── signals ───────────────────────────────────────────────────────────────────
+struct PinkNoise {
+    Xorshift32 random;
+    float b0 = 0, b1 = 0, b2 = 0;
+    float next() {   // about -17 dB rms
+        float white = random.bipolar();
+        b0 = 0.99765f * b0 + white * 0.0990460f;
+        b1 = 0.96300f * b1 + white * 0.2965164f;
+        b2 = 0.57000f * b2 + white * 1.0526913f;
+        return (b0 + b1 + b2 + white * 0.1848f) * 0.08f;
+    }
+};
+
+struct Levels {
+    double left = 0, right = 0, input = 0;
+    float peak = 0;
+    int count = 0;
+    float leftDb() const { return decibels(std::sqrt(left / count)); }
+    float rightDb() const { return decibels(std::sqrt(right / count)); }
+    float gainDb() const { return decibels(std::sqrt(0.5 * (left + right) / input)); }
+};
+
+// Runs `seconds` of a signal through the engine and measures after a settling time.
+template <class Signal>
+Levels run(Engine& engine, float seconds, Signal signal, float sampleRate = SAMPLE_RATE) {
+    Levels levels;
+    int total = (int)(seconds * sampleRate), settle = total / 4;
+    for (int i = 0; i < total; i++) {
+        float x = signal(i);
+        engine.process(x, 0.f);
+        if (i < settle) continue;
+        levels.left += (double)engine.outLeft * engine.outLeft;
+        levels.right += (double)engine.outRight * engine.outRight;
+        levels.input += (double)x * x;
+        levels.peak = std::fmax(levels.peak, std::fmax(std::fabs(engine.outLeft), std::fabs(engine.outRight)));
+        levels.count++;
+    }
+    return levels;
+}
+
+// Gain of the bank for a sine, summed to mono, in dB.
+float sineGain(Engine& engine, float freq, float sampleRate = SAMPLE_RATE) {
+    engine.reset();
+    Levels levels = run(engine, 0.4f, [&](int i) { return 0.1f * std::sin(2.f * PI * freq * i / sampleRate); }, sampleRate);
+    return levels.gainDb();
+}
+
+struct Range {
+    float low = 1e9f, high = -1e9f;
+    void add(float v) {
+        low = std::fmin(low, v);
+        high = std::fmax(high, v);
+    }
+    float span() const { return high - low; }
+};
+
+// ── the filter bank ───────────────────────────────────────────────────────────
+void testFlatSum() {
+    section("Filter bank: all bands open add up to the input (mono sum)");
+    for (Tuning tuning : {Tuning::Fifths, Tuning::Even}) {
+        Engine engine;
+        engine.params.tuning = tuning;
+        engine.params.stereo = 0.f;
+        engine.process(0.f, 0.f);
+        // Between the second and second-to-last band: the outer two have no neighbour on one side.
+        float from = engine.baseFrequency(1), to = engine.baseFrequency(NUM_BANDS - 2);
+        Range gain;
+        for (int i = 0; i <= 60; i++) gain.add(sineGain(engine, from * std::pow(to / from, i / 60.f)));
+        check(gain.span() < 3.f && gain.low > -2.f && gain.high < 2.f, "%s tuning: within 3 dB and around unity (%+.1f to %+.1f dB)",
+              tuning == Tuning::Even ? "even" : "fifths", gain.low, gain.high);
+    }
+}
+
+void testTuning() {
+    section("Tuning");
+    float freq[NUM_BANDS];
+    bandFrequencies(Tuning::Fifths, freq);
+    float worstCents = 0.f;
+    for (int b = 0; b < NUM_BANDS; b++) {
+        float semitonesFromE = 12.f * std::log2(freq[b] / 82.4069f);
+        float toE = std::fabs(semitonesFromE - 12.f * std::round(semitonesFromE / 12.f));
+        float toB = std::fabs(semitonesFromE - 7.f - 12.f * std::round((semitonesFromE - 7.f) / 12.f));
+        worstCents = std::fmax(worstCents, std::fmin(toE, toB) * 100.f);
+    }
+    check(worstCents < 1.f, "fifths: every band is an E or a B (furthest %.2f cents)", worstCents);
+    check(std::fabs(freq[0] - 61.74f) < 0.1f && std::fabs(freq[NUM_BANDS - 1] - 10548.f) < 2.f, "fifths: 62 Hz to 10.5 kHz (%.1f to %.0f)",
+          freq[0], freq[NUM_BANDS - 1]);
+    bandFrequencies(Tuning::Even, freq);
+    check(std::fabs(freq[0] - 80.f) < 0.1f && std::fabs(freq[NUM_BANDS - 1] - 10240.f) < 2.f, "even: 80 Hz to 10.2 kHz (%.1f to %.0f)",
+          freq[0], freq[NUM_BANDS - 1]);
+
+    // SHIFT moves the synthesis bank by exact semitones. Checked on the oscillator
+    // bank: with only band 9 open, count the cycles of what comes out.
+    Engine engine;
+    engine.params.source = Source::Oscillators;
+    engine.params.hasInput = false;
+    engine.params.shift = 7.f;
+    for (int s = 0; s < NUM_SHAPES; s++)
+        for (int b = 0; b < NUM_BANDS; b++) engine.shapes[s][b] = b == 8 ? 1.f : 0.f;
+    int crossings = 0;
+    float previous = 0.f;
+    const int seconds = 2;
+    for (int i = 0; i < (int)SAMPLE_RATE * (seconds + 1); i++) {
+        engine.process(0.f, 0.f);
+        if (i >= (int)SAMPLE_RATE && previous <= 0.f && engine.outLeft > 0.f) crossings++;
+        previous = engine.outLeft;
+    }
+    float measured = crossings / (float)seconds, expected = engine.baseFrequency(8) * std::pow(2.f, 7.f / 12.f);
+    check(std::fabs(measured / expected - 1.f) < 0.003f, "SHIFT +7 semitones: band 9 sounds at %.1f Hz (expected %.1f)", measured,
+          expected);
+}
+
+void testIsolation() {
+    section("Band isolation: a sine on band 9");
+    Engine engine;
+    engine.params.stereo = 0.f;
+    engine.process(0.f, 0.f);
+    float freq = engine.baseFrequency(8);
+    run(engine, 1.f, [&](int i) { return 0.25f * std::sin(2.f * PI * freq * i / SAMPLE_RATE); });
+    float heardBelow = decibels(engine.bandEnvelopeLevel(7) / engine.bandEnvelopeLevel(8));
+    float heardAbove = decibels(engine.bandEnvelopeLevel(9) / engine.bandEnvelopeLevel(8));
+    float heardNext = decibels(engine.bandEnvelopeLevel(10) / engine.bandEnvelopeLevel(8));
+    check(heardBelow < -10.f && heardAbove < -10.f && heardNext < -22.f,
+          "what the followers hear: neighbours %+.0f and %+.0f dB, next %+.0f dB", heardBelow, heardAbove, heardNext);
+    float outBelow = decibels(engine.bandLevel[7] / engine.bandLevel[8]);
+    float outAbove = decibels(engine.bandLevel[9] / engine.bandLevel[8]);
+    check(outBelow < -6.f && outAbove < -6.f, "what the bands put out at RES 0: neighbours %+.0f and %+.0f dB", outBelow, outAbove);
+}
+
+void testResonanceLevel() {
+    section("RES: the level of a broadband sound stays in the same region");
+    Range level;
+    for (float resonance : {0.f, 0.15f, 0.3f, 0.5f, 0.75f, 1.f}) {
+        Engine engine;
+        engine.params.resonance = resonance;
+        Xorshift32 random;
+        level.add(run(engine, 3.f, [&](int) { return random.bipolar() * 0.2f; }).gainDb());
+    }
+    check(level.span() < 6.f, "white noise over the whole RES range: %+.1f to %+.1f dB", level.low, level.high);
+}
+
+// ── follow, vocoding ──────────────────────────────────────────────────────────
+void testFollow() {
+    section("FOLLOW");
+    float gain[3];
+    const float amounts[3] = {0.f, 0.5f, 1.f};
+    for (int i = 0; i < 3; i++) {
+        Engine engine;
+        engine.params.follow = amounts[i];
+        PinkNoise pink;
+        gain[i] = run(engine, 3.f, [&](int) { return pink.next(); }).gainDb();
+    }
+    check(std::fabs(gain[0]) < 3.f, "at 0 the bank is at unity on pink noise (%+.1f dB)", gain[0]);
+    // Following a signal with itself is an expander, so the level depends on the
+    // input. Steady noise is the quiet extreme; music, drums and speech come out
+    // 2 to 4 dB above the input (measured on recordings while the makeup gain was set).
+    check(gain[1] > -9.f && gain[1] < 3.f && gain[2] > -13.f && gain[2] < 3.f,
+          "at 0.5 and 1 steady pink noise stays in range (%+.1f, %+.1f dB)", gain[1], gain[2]);
+
+    Engine frozen;
+    Xorshift32 random;
+    for (int i = 0; i < 24000; i++) frozen.process(random.bipolar() * 0.3f, 0.f);
+    frozen.params.freeze = true;
+    float held[NUM_BANDS];
+    for (int b = 0; b < NUM_BANDS; b++) held[b] = frozen.bandEnvelopeLevel(b);
+    for (int i = 0; i < 24000; i++) frozen.process(0.f, 0.f);
+    bool same = held[5] > 0.f;
+    for (int b = 0; b < NUM_BANDS; b++) same = same && frozen.bandEnvelopeLevel(b) == held[b];
+    check(same, "freeze holds the spectrum while the input goes silent");
+
+    frozen.captureShape(1);
+    float loudest = 0.f;
+    bool inRange = true;
+    for (int b = 0; b < NUM_BANDS; b++) {
+        inRange = inRange && frozen.shapes[1][b] >= 0.f && frozen.shapes[1][b] <= 1.f;
+        loudest = std::fmax(loudest, frozen.shapes[1][b]);
+    }
+    check(inRange && loudest == 1.f, "a captured shape runs from 0 to exactly 1");
+}
+
+void testSibilance() {
+    section("Vocoder sibilance");
+    Engine off, on;
+    off.params.sibilance = 0.f;
+    on.params.sibilance = 1.f;
+    Xorshift32 random;
+    bool identical = true;
+    for (int i = 0; i < 24000; i++) {   // plain filter bank
+        float x = random.bipolar() * 0.2f;
+        off.process(x, 0.f);
+        on.process(x, 0.f);
+        identical = identical && off.outLeft == on.outLeft;
+    }
+    off.params.hasCarrier = on.params.hasCarrier = true;   // carrier patched, FOLLOW still 0
+    for (int i = 0; i < 24000; i++) {
+        float x = random.bipolar() * 0.2f;
+        off.process(x, x);
+        on.process(x, x);
+        identical = identical && off.outLeft == on.outLeft;
+    }
+    check(identical, "adds nothing to a plain filter bank, with or without a carrier patched");
+
+    off.params.follow = on.params.follow = 1.f;
+    bool differs = false;
+    for (int i = 0; i < 24000; i++) {
+        float x = random.bipolar() * 0.2f;
+        off.process(x, 0.1f);
+        on.process(x, 0.1f);
+        differs = differs || off.outLeft != on.outLeft;
+    }
+    check(differs, "is active while a carrier is vocoded");
+}
+
+// ── the vocoder, on a synthetic voice ─────────────────────────────────────────
+// A voice reduced to what a vocoder has to cope with: vowels with moving
+// formants, hissing sibilants and short silences. Made here, so anyone can
+// repeat the measurement.
+struct SyntheticVoice {
+    enum class Sound { Vowel, Sibilant, Silence };
+    Sound sound = Sound::Silence;
+
+    float next() {
+        static const float SECONDS[3] = {0.18f, 0.09f, 0.05f};   // vowel, sibilant, silence
+        static const float FORMANTS[4][3] = {{800, 1200, 2500}, {300, 2300, 3000}, {350, 800, 2300}, {500, 1900, 2600}};
+        if (--samplesLeft <= 0) {
+            sound = (Sound)(((int)sound + 1) % 3);
+            samplesLeft = (int)(SECONDS[(int)sound] * SAMPLE_RATE);
+            if (sound == Sound::Vowel) {
+                vowel = (vowel + 1) % 4;
+                for (int f = 0; f < 3; f++) formant[f].set(FORMANTS[vowel][f], 8.f, SAMPLE_RATE);
+            }
+        }
+        if (sound == Sound::Silence) return 0.f;
+        if (sound == Sound::Sibilant) return hiss.process(random.bipolar()) * 0.5f;
+        pitchPhase += 120.f / SAMPLE_RATE;
+        if (pitchPhase >= 1.f) pitchPhase -= 1.f;
+        float pulse = 2.f * pitchPhase - 1.f;
+        return (formant[0].process(pulse) + formant[1].process(pulse) * 0.7f + formant[2].process(pulse) * 0.5f) * 1.5f;
+    }
+
+    SyntheticVoice() { hiss.set(6500.f, 1.5f, SAMPLE_RATE); }
+
+private:
+    BandFilter formant[3], hiss;
+    Xorshift32 random;
+    float pitchPhase = 0.f;
+    int samplesLeft = 0, vowel = 0;
+};
+
+// Three detuned pairs of saws: a carrier with plenty of harmonics and little treble.
+struct SawChord {
+    double phase[6] = {};
+    float next() {
+        static const double FREQ[6] = {110, 110.4, 164.8, 220.3, 277.2, 329.9};
+        float sum = 0.f;
+        for (int i = 0; i < 6; i++) {
+            phase[i] += FREQ[i] / SAMPLE_RATE;
+            if (phase[i] >= 1.) phase[i] -= 1.;
+            sum += (float)(2. * phase[i] - 1.);
+        }
+        return sum * 0.12f;
+    }
+};
+
+struct VocoderRun {
+    float meanCorrelation = 0.f;   // does each band of the output rise and fall with the same band of the voice?
+    float sibilantsDb = 0.f;       // treble during sibilants, relative to the mids during vowels
+};
+
+VocoderRun vocode(float sibilance, bool throughVocoder) {
+    const int MID_FROM = 5, MID_TO = 10, TOP_FROM = 12;   // bands that carry vowels, and bands that carry sibilants
+    const int FRAME = 240;                                // 5 ms
+    Engine vocoder, hearsVoice, hearsOutput;
+    vocoder.params.hasCarrier = true;
+    vocoder.params.follow = 1.f;
+    vocoder.params.sibilance = sibilance;
+    hearsVoice.params.smooth = hearsOutput.params.smooth = 0.5f;
+    SyntheticVoice voice;
+    SawChord chord;
+
+    std::vector<float> a[NUM_BANDS], b[NUM_BANDS];
+    double top = 0., mid = 0.;
+    int topFrames = 0, midFrames = 0;
+    for (int i = 0; i < (int)SAMPLE_RATE * 8; i++) {
+        float spoken = voice.next();
+        vocoder.process(spoken, chord.next());
+        float out = throughVocoder ? 0.5f * (vocoder.outLeft + vocoder.outRight) : spoken;
+        hearsVoice.process(spoken, 0.f);
+        hearsOutput.process(out, 0.f);
+        if (i % FRAME || i < (int)SAMPLE_RATE) continue;
+        float topNow = 0.f, midNow = 0.f;
+        for (int band = 0; band < NUM_BANDS; band++) {
+            a[band].push_back(hearsVoice.bandEnvelopeLevel(band));
+            b[band].push_back(hearsOutput.bandEnvelopeLevel(band));
+            if (band >= TOP_FROM) topNow += hearsOutput.bandEnvelopeLevel(band);
+            if (band >= MID_FROM && band < MID_TO) midNow += hearsOutput.bandEnvelopeLevel(band);
+        }
+        if (voice.sound == SyntheticVoice::Sound::Sibilant) {
+            top += topNow;
+            topFrames++;
+        }
+        if (voice.sound == SyntheticVoice::Sound::Vowel) {
+            mid += midNow;
+            midFrames++;
+        }
+    }
+
+    VocoderRun result;
+    result.sibilantsDb = decibels((top / topFrames) / (mid / midFrames));
+    int counted = 0;
+    for (int band = MID_FROM - 2; band < NUM_BANDS; band++) {   // from 247 Hz: below that this voice has nothing
+        double meanA = 0, meanB = 0, cross = 0, powerA = 0, powerB = 0;
+        size_t n = a[band].size();
+        for (size_t i = 0; i < n; i++) {
+            meanA += a[band][i];
+            meanB += b[band][i];
+        }
+        meanA /= n;
+        meanB /= n;
+        for (size_t i = 0; i < n; i++) {
+            cross += (a[band][i] - meanA) * (b[band][i] - meanB);
+            powerA += (a[band][i] - meanA) * (a[band][i] - meanA);
+            powerB += (b[band][i] - meanB) * (b[band][i] - meanB);
+        }
+        result.meanCorrelation += (float)(cross / std::sqrt(powerA * powerB + 1e-30));
+        counted++;
+    }
+    result.meanCorrelation /= counted;
+    return result;
+}
+
+void testVocoder() {
+    section("Vocoder, a synthetic voice on a saw chord");
+    VocoderRun voice = vocode(1.f, false), with = vocode(1.f, true), without = vocode(0.f, true);
+    check(with.meanCorrelation > 0.75f, "every band of the output follows the same band of the voice (mean correlation %.2f)",
+          with.meanCorrelation);
+    check(without.sibilantsDb < voice.sibilantsDb - 6.f, "without the sibilance helper, s sounds come out %.1f dB weaker than in the voice",
+          voice.sibilantsDb - without.sibilantsDb);
+    check(std::fabs(with.sibilantsDb - voice.sibilantsDb) < 4.f, "with it, they are within %.1f dB of the voice",
+          std::fabs(with.sibilantsDb - voice.sibilantsDb));
+}
+
+// Time for a band to go from 10% to 90% open on steady noise, in milliseconds.
+float openingTime(bool throughEnvelope) {
+    Engine gated, open;
+    gated.params.source = open.params.source = Source::Noise;
+    gated.params.hasInput = open.params.hasInput = false;
+    float* path = throughEnvelope ? gated.params.bandEnvelope : gated.params.bandGain;
+    for (int b = 0; b < NUM_BANDS; b++) path[b] = 0.f;
+
+    const int START = 24000, RAMP = 24, WINDOW = 6;   // open over 0.5 ms, the fastest attack; measure in 0.125 ms steps
+    double powerGated = 0, powerOpen = 0;
+    int at10 = -1, at90 = -1;
+    for (int i = 0; i < START + 2400; i++) {
+        if (i >= START)
+            for (int b = 0; b < NUM_BANDS; b++) path[b] = clampf((i - START) / (float)RAMP, 0.f, 1.f);
+        gated.process(0.f, 0.f);
+        open.process(0.f, 0.f);
+        powerGated += gated.outLeft * gated.outLeft;
+        powerOpen += open.outLeft * open.outLeft;
+        if (i % WINDOW != WINDOW - 1) continue;
+        float ratio = (float)std::sqrt(powerGated / (powerOpen + 1e-20));
+        powerGated = powerOpen = 0;
+        if (i < START) continue;
+        if (at10 < 0 && ratio >= 0.1f) at10 = i;
+        if (at90 < 0 && ratio >= 0.9f) at90 = i;
+    }
+    return (at90 - at10) / SAMPLE_RATE * 1000.f;
+}
+
+// ── satellites ────────────────────────────────────────────────────────────────
+void testSatellitePaths() {
+    section("What satellites do to the bands");
+    Engine engine;
+    engine.params.source = Source::Noise;
+    engine.params.hasInput = false;
+    for (int i = 0; i < 4800; i++) engine.process(0.f, 0.f);
+    for (int b = 0; b < NUM_BANDS; b++) engine.params.bandEnvelope[b] = 0.f;
+    engine.process(0.f, 0.f);
+    check(engine.outLeft == 0.f && engine.outRight == 0.f, "an envelope acts on the very next sample");
+
+    Engine faded;
+    faded.params.source = Source::Noise;
+    faded.params.hasInput = false;
+    for (int i = 0; i < 4800; i++) faded.process(0.f, 0.f);
+    for (int b = 0; b < NUM_BANDS; b++) faded.params.bandGain[b] = 0.f;
+    faded.process(0.f, 0.f);
+    bool stillSounding = faded.outLeft != 0.f;
+    for (int i = 0; i < 4800; i++) faded.process(0.f, 0.f);
+    check(stillSounding && std::fabs(faded.outLeft) < 1e-4f, "a gain is smoothed: not silent at once, silent 100 ms later");
+
+    float pluck = openingTime(true), fade = openingTime(false);
+    check(pluck < 1.f && fade > 2.f, "a 0.5 ms envelope opens a band in %.2f ms; the same ramp as a gain takes %.2f ms", pluck, fade);
+
+    struct Case {
+        float pan;
+        bool placed;
+        float stereo;
+    };
+    auto measure = [](Case c) {
+        Engine e;
+        e.params.stereo = c.stereo;
+        e.params.hasBandPan = c.placed;
+        for (int b = 0; b < NUM_BANDS; b++) e.params.bandPan[b] = c.pan;
+        Xorshift32 random;
+        return run(e, 1.f, [&](int) { return random.bipolar() * 0.2f; });
+    };
+    Levels left = measure({-1.f, true, 0.5f}), right = measure({1.f, true, 0.5f}), centre = measure({0.f, true, 1.f});
+    check(left.rightDb() < left.leftDb() - 60.f, "all bands hard left: right channel %.0f dB below left", left.leftDb() - left.rightDb());
+    check(right.leftDb() < right.rightDb() - 60.f, "all bands hard right: left channel %.0f dB below right",
+          right.rightDb() - right.leftDb());
+    check(std::fabs(centre.leftDb() - centre.rightDb()) < 0.2f, "all bands centre: channels equal, whatever STEREO says (%.2f dB apart)",
+          std::fabs(centre.leftDb() - centre.rightDb()));
+
+    Engine own, placed;
+    placed.params.hasBandPan = true;
+    PanPattern defaults;
+    for (int b = 0; b < NUM_BANDS; b++) placed.params.bandPan[b] = defaults.position[b];
+    Xorshift32 r1, r2;
+    Levels a = run(own, 1.f, [&](int) { return r1.bipolar() * 0.2f; }), b = run(placed, 1.f, [&](int) { return r2.bipolar() * 0.2f; });
+    check(std::fabs(a.leftDb() - b.leftDb()) < 0.1f && std::fabs(a.rightDb() - b.rightDb()) < 0.1f,
+          "the default pan pattern equals the core on its own at STEREO half");
+}
+
+// ── sources, LFO ──────────────────────────────────────────────────────────────
+void testSources() {
+    section("Internal sources");
+    for (Source source : {Source::Noise, Source::Oscillators}) {
+        Engine engine;
+        engine.params.source = source;
+        engine.params.hasInput = false;
+        engine.params.follow = 1.f;   // must have no effect: there is nothing to follow
+        Levels levels = run(engine, 2.f, [](int) { return 0.f; });
+        check(levels.leftDb() > -30.f && levels.peak < 1.9f, "%s: audible, below the clipper (%.1f dB rms, peak %.2f)", sourceName(source),
+              levels.leftDb(), levels.peak);
+    }
+    Engine a, b;
+    a.params.source = b.params.source = Source::Noise;
+    a.params.hasInput = b.params.hasInput = false;
+    a.seedNoise(1);
+    b.seedNoise(2);
+    bool differ = false;
+    for (int i = 0; i < 1000; i++) {
+        a.process(0.f, 0.f);
+        b.process(0.f, 0.f);
+        differ = differ || a.outLeft != b.outLeft;
+    }
+    check(differ, "two engines with different seeds make different noise");
+
+    Engine silent;
+    Levels levels = run(silent, 1.f, [](int) { return 0.f; });
+    check(levels.peak == 0.f, "external source with nothing patched: silence");
+}
+
+void testLfo() {
+    section("LFO");
+    bool inRange = true;
+    for (LfoShape shape : {LfoShape::Sine, LfoShape::Triangle, LfoShape::Saw, LfoShape::Square, LfoShape::Random})
+        for (int i = 0; i < 1000; i++) {
+            float v = lfoValue(shape, i / 1000.f, -1.f, 1.f);
+            inRange = inRange && v >= -1.0001f && v <= 1.0001f;
+        }
+    check(inRange, "every shape stays within -1 and 1");
+
+    Engine engine;
+    engine.params.lfoRate = 10.f;
+    int cycles = 0;
+    // A few samples past the second, so rounding in the last cycle cannot hide it.
+    for (int i = 0; i < (int)SAMPLE_RATE + 16; i++) {
+        engine.process(0.f, 0.f);
+        cycles += engine.lfoCycleStarted ? 1 : 0;
+    }
+    check(cycles == 10, "10 Hz gives 10 cycle starts in a second (%d)", cycles);
+
+    // Locked to a clock, the LFO is restarted about when its phase wraps by
+    // itself: a sample early or late, never exactly. Either way one clock pulse
+    // must mean one new cycle and one new random value, never none and never two.
+    for (float rate : {3.9f, 4.f, 4.1f}) {   // the LFO a little slow, on time, a little fast
+        Engine clocked;
+        clocked.params.lfoShape = LfoShape::Random;
+        clocked.params.lfoSweep = 1.f;
+        clocked.params.width = 0.3f;
+        clocked.params.lfoRate = rate;
+        const int pulses = 12, samplesPerPulse = 12000;   // a 4 Hz clock
+        int starts = 0, newValues = 0;
+        float previous = -1.f;
+        for (int i = 0; i < pulses * samplesPerPulse; i++) {
+            if (i % samplesPerPulse == 0) clocked.restartLfo();
+            clocked.process(0.f, 0.f);
+            if (!clocked.lfoCycleStarted) continue;
+            starts++;
+            if (std::fabs(clocked.scanPosition - previous) > 1e-4f) newValues++;
+            previous = clocked.scanPosition;
+        }
+        // One cycle per pulse. Whether the cycle at the very edge of the run is
+        // counted depends on which side of it the LFO wraps.
+        check((starts == pulses - 1 || starts == pulses) && newValues >= starts - 1,
+              "clocked random shape, LFO at %.1f Hz on a 4 Hz clock: %d pulses give %d cycles", rate, pulses, starts);
+    }
+}
+
+// A drone left running: the oscillator bank must hold its level for as long as it plays.
+void testOscillatorsHoldLevel() {
+    section("Oscillator bank over time");
+    Engine engine;
+    engine.params.source = Source::Oscillators;
+    engine.params.hasInput = false;
+    const int minutes = 5;
+    auto levelOverOneSecond = [&]() {
+        float levels[NUM_BANDS] = {};
+        for (int i = 0; i < (int)SAMPLE_RATE; i++) {
+            engine.process(0.f, 0.f);
+            for (int b = 0; b < NUM_BANDS; b++) levels[b] += engine.bandOutput[b] * engine.bandOutput[b];
+        }
+        std::vector<float> result(levels, levels + NUM_BANDS);
+        return result;
+    };
+    levelOverOneSecond();   // settle
+    std::vector<float> first = levelOverOneSecond();
+    for (int i = 0; i < (int)SAMPLE_RATE * 60 * minutes; i++) engine.process(0.f, 0.f);
+    std::vector<float> last = levelOverOneSecond();
+    float worst = 0.f;
+    for (int b = 0; b < NUM_BANDS; b++) worst = std::fmax(worst, std::fabs(decibels(std::sqrt(last[b] / first[b]))));
+    check(worst < 0.05f, "after %d minutes with no knob touched, no band has moved more than %.3f dB", minutes, worst);
+}
+
+// ── robustness ────────────────────────────────────────────────────────────────
+void testNonFiniteInput() {
+    section("Input that is not a number");
+    Engine engine;
+    engine.params.follow = 1.f;
+    Xorshift32 random;
+    for (int i = 0; i < 4800; i++) engine.process(random.bipolar() * 0.2f, 0.f);
+    engine.process(NAN, NAN);
+    engine.process(INFINITY, -INFINITY);
+    engine.params.shift = NAN;
+    engine.params.scan = NAN;
+    engine.params.bandGain[3] = NAN;
+    engine.params.bandPan[2] = NAN;
+    bool finite = true;
+    for (int i = 0; i < 4800; i++) {
+        engine.process(random.bipolar() * 0.2f, 0.f);
+        finite = finite && std::isfinite(engine.outLeft) && std::isfinite(engine.outRight);
+        for (int b = 0; b < NUM_BANDS; b++)
+            finite = finite && std::isfinite(engine.bandOutput[b]) && std::isfinite(engine.bandEnvelopeLevel(b));
+    }
+    check(finite, "NaN and infinity on inputs and parameters never reach the output");
+    engine.params = Params();
+    Levels after = run(engine, 0.5f, [&](int) { return random.bipolar() * 0.2f; });
+    check(after.leftDb() > -40.f && std::isfinite(after.leftDb()), "and the engine still passes sound afterwards (%.1f dB)",
+          after.leftDb());
+
+    engine.captureShape(0);
+    bool shapesFinite = true;
+    for (int b = 0; b < NUM_BANDS; b++) shapesFinite = shapesFinite && std::isfinite(engine.shapes[0][b]);
+    check(shapesFinite, "a captured shape holds only numbers");
+}
+
+void testSampleRates() {
+    section("Sample rates");
+    for (float rate : {22050.f, 44100.f, 48000.f, 88200.f, 96000.f, 192000.f}) {
+        Engine engine;
+        engine.setSampleRate(rate);
+        Xorshift32 random;
+        random.seed(12345u + (uint32_t)rate);
+        auto unit = [&]() { return random.bipolar() * 0.5f + 0.5f; };
+        bool finite = true;
+        for (int block = 0; block < 4000; block++) {
+            if (block % 8 == 0) {
+                Params& p = engine.params;
+                p.scan = unit();
+                p.width = unit();
+                p.resonance = unit();
+                p.shift = random.bipolar() * 60.f;
+                p.follow = unit();
+                p.smooth = unit();
+                p.morphX = unit();
+                p.morphY = unit();
+                p.lfoRate = unit() * unit() * 100.f;
+                p.lfoSweep = unit();
+                p.lfoWave = unit();
+                p.lfoSpread = unit();
+                p.lfoShape = (LfoShape)(random.next() % NUM_LFO_SHAPES);
+                p.drive = unit() * 8.f;
+                p.stereo = unit();
+                p.source = (Source)(random.next() % NUM_SOURCES);
+                p.tuning = (Tuning)(random.next() % NUM_TUNINGS);
+                p.freeze = unit() > 0.8f;
+                p.hasInput = unit() > 0.2f;
+                p.hasCarrier = unit() > 0.6f;
+                p.hasBandPan = unit() > 0.5f;
+                for (int b = 0; b < NUM_BANDS; b++) {
+                    p.bandGain[b] = unit() * 4.f;
+                    p.bandEnvelope[b] = unit();
+                    p.bandPan[b] = random.bipolar();
+                }
+                if (unit() > 0.9f) engine.captureShape((int)(random.next() % NUM_SHAPES));
+            }
+            for (int i = 0; i < 64; i++) {
+                float x = unit() > 0.999f ? 50.f : random.bipolar() * 4.f;   // hot, with the odd spike
+                engine.process(x, random.bipolar() * 4.f);
+                finite = finite && std::isfinite(engine.outLeft) && std::isfinite(engine.outRight);
+            }
+        }
+        check(finite, "%.0f Hz: random settings and hot input, output stays finite", rate);
+    }
+
+    // The bank must keep its shape when the sample rate changes.
+    Range atRates;
+    for (float rate : {44100.f, 96000.f}) {
+        Engine engine;
+        engine.setSampleRate(rate);
+        engine.params.stereo = 0.f;
+        engine.process(0.f, 0.f);
+        atRates.add(sineGain(engine, 1000.f, rate));
+    }
+    check(atRates.span() < 0.5f, "gain at 1 kHz is the same at 44.1 and 96 kHz (%.2f dB apart)", atRates.span());
+
+    // A band the sample rate cannot hold must report silence, not a copy of a lower band.
+    Engine low;
+    low.setSampleRate(11025.f);
+    Xorshift32 random;
+    for (int i = 0; i < 11025; i++) low.process(random.bipolar() * 0.3f, 0.f);
+    check(low.bandEnvelopeLevel(NUM_BANDS - 1) == 0.f && low.bandEnvelopeLevel(4) > 0.f,
+          "at 11 kHz the 10.5 kHz band follows nothing, the 247 Hz band does");
+}
+
+void testCost() {
+    section("Cost");
+    Engine engine;
+    engine.params.lfoWave = 0.5f;
+    engine.params.lfoSweep = 0.5f;
+    engine.params.source = Source::Oscillators;
+    engine.params.follow = 0.5f;
+    Xorshift32 random;
+    const int seconds = 20;
+    float sink = 0.f;
+    auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < (int)SAMPLE_RATE * seconds; i++) {
+        engine.process(random.bipolar(), 0.f);
+        sink += engine.outLeft;
+    }
+    double elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    // Reported, and only checked against a bound loose enough for a busy machine.
+    check(elapsed / seconds < 0.25, "%.2f%% of one core at 48 kHz on this machine%s", elapsed / seconds * 100., sink == 12345.f ? "" : "");
+}
+
+// ── sequencer ─────────────────────────────────────────────────────────────────
+std::vector<int> pluckOrder(BandSequencer& sequencer, int ticks) {
+    Xorshift32 random;
+    std::vector<int> order;
+    for (int i = 0; i < ticks; i++) {
+        uint32_t plucked = sequencer.tick(random);
+        int band = -1;
+        for (int b = 0; b < NUM_BANDS; b++)
+            if (plucked & (1u << b)) band = band < 0 ? b : 99;   // 99: more than one at once
+        order.push_back(band);
+    }
+    return order;
+}
+bool equals(const std::vector<int>& got, std::initializer_list<int> expected) { return got == std::vector<int>(expected); }
+
+void testSequencer() {
+    section("Sequencer");
+    BandSequencer s;
+    s.modes[2] = StepMode::Play;
+    s.modes[5] = StepMode::Rest;
+    s.modes[7] = StepMode::Play;
+    s.modes[9] = StepMode::Play;
+
+    check(equals(pluckOrder(s, 8), {2, -1, 7, 9, 2, -1, 7, 9}), "forward: open bands are skipped, a rest takes a step without a pluck");
+    s.reset();
+    s.direction = Direction::Reverse;
+    check(equals(pluckOrder(s, 5), {9, 7, -1, 2, 9}), "reverse");
+    s.reset();
+    s.direction = Direction::Pendulum;
+    check(equals(pluckOrder(s, 8), {2, -1, 7, 9, 7, -1, 2, -1}), "pendulum turns at both ends without repeating them");
+    s.reset();
+    s.direction = Direction::All;
+    check(equals(pluckOrder(s, 2), {99, 99}), "all: every playing band at once, on every step");
+    s.reset();
+    s.direction = Direction::Random;
+    bool inSet = true;
+    for (int band : pluckOrder(s, 200)) inSet = inSet && (band == -1 || band == 2 || band == 7 || band == 9);
+    check(inSet, "random only ever lands on steps of the sequence");
+
+    s.reset();
+    s.direction = Direction::Forward;
+    s.length = 8;
+    check(equals(pluckOrder(s, 4), {2, -1, 7, 2}) && !s.gates(9) && s.gates(7), "length 8: band 10 is out of the sequence and left alone");
+    s.reset();
+    s.length = NUM_BANDS;
+    s.divide = 3;
+    check(equals(pluckOrder(s, 7), {2, -1, -1, -1, -1, -1, 7}), "divide 3: one step every third tick");
+    s.divide = 1;
+    pluckOrder(s, 2);
+    s.reset();
+    check(equals(pluckOrder(s, 1), {2}) && s.currentBand() == 2, "reset: the next tick plays the first step");
+
+    BandSequencer empty;
+    check(equals(pluckOrder(empty, 3), {-1, -1, -1}) && empty.currentBand() == -1, "no steps set: nothing is plucked");
+
+    PluckEnvelope envelope;
+    float attackStep = attackStepFor(0.010f, SAMPLE_RATE), decayFactor = decayFactorFor(0.5f, SAMPLE_RATE);
+    envelope.trigger();
+    int toPeak = 0;
+    while (envelope.process(attackStep, decayFactor) < 1.f && toPeak < 100000) toPeak++;
+    int toSilence = 0;
+    while (envelope.process(attackStep, decayFactor) > 0.001f && toSilence < 1000000) toSilence++;
+    check(std::abs(toPeak - 480) <= 2 && std::fabs(toSilence / SAMPLE_RATE - 0.5f) < 0.01f,
+          "envelope: 10 ms attack takes %.1f ms, 0.5 s decay reaches -60 dB in %.3f s", toPeak / SAMPLE_RATE * 1000.f,
+          toSilence / SAMPLE_RATE);
+    check(std::fabs(pluckAttackSeconds(0.f) - 0.0005f) < 1e-6f && std::fabs(pluckDecaySeconds(1.f, 1.f) - 16.f) < 0.01f,
+          "knob ranges: attack from 0.5 ms, decay up to 4 s times 4");
+}
+
+// ── pan pattern ───────────────────────────────────────────────────────────────
+void testPanPattern() {
+    section("Pan pattern");
+    PanPattern pattern;
+    float out[NUM_BANDS];
+    panPositions(pattern, 0.f, nullptr, out);
+    bool alternating = true;
+    for (int b = 0; b < NUM_BANDS; b++) alternating = alternating && out[b] == ((b % 2 == 0) ? -0.5f : 0.5f);
+    check(alternating, "default: bands alternate half left, half right");
+
+    pattern.width = 0.f;
+    panPositions(pattern, 0.f, nullptr, out);
+    bool mono = true;
+    for (int b = 0; b < NUM_BANDS; b++) mono = mono && out[b] == 0.f;
+    check(mono, "width 0: everything in the centre");
+
+    pattern = PanPattern();
+    for (int b = 0; b < NUM_BANDS; b++) pattern.position[b] = b == 0 ? 1.f : 0.f;
+    pattern.rotate = 3.f / NUM_BANDS;
+    panPositions(pattern, 0.f, nullptr, out);
+    check(std::fabs(out[3] - 1.f) < 1e-4f && std::fabs(out[0]) < 1e-4f, "rotate by three bands moves band 1's place to band 4");
+    pattern.rotate = 15.5f / NUM_BANDS;
+    panPositions(pattern, 0.f, nullptr, out);
+    check(std::fabs(out[15] - 0.5f) < 1e-4f && std::fabs(out[0] - 0.5f) < 1e-4f, "rotate wraps round and glides between bands");
+    pattern.rotate = NAN;
+    panPositions(pattern, 0.f, nullptr, out);
+    bool finite = true;
+    for (int b = 0; b < NUM_BANDS; b++) finite = finite && std::isfinite(out[b]);
+    check(finite, "a rotate value that is not a number is ignored");
+
+    pattern = PanPattern();
+    float control[NUM_BANDS];
+    for (int b = 0; b < NUM_BANDS; b++) {
+        pattern.position[b] = 0.f;
+        pattern.controlAmount[b] = b == 4 ? 0.5f : 0.f;
+        control[b] = 1.f;
+    }
+    panPositions(pattern, 0.f, control, out);
+    check(out[4] == 0.5f && out[5] == 0.f, "control moves only the bands with an amount set");
+
+    pattern = PanPattern();
+    pattern.scatter = 1.f;
+    pattern.width = 2.f;
+    Range positions;
+    for (int i = 0; i < 100; i++) {
+        panPositions(pattern, i / 100.f, nullptr, out);
+        for (int b = 0; b < NUM_BANDS; b++) positions.add(out[b]);
+    }
+    check(positions.low >= -1.f && positions.high <= 1.f && positions.span() > 1.9f,
+          "scatter at full width uses the whole field and never leaves it");
+}
+
+}   // namespace
+
+int main() {
+    testFlatSum();
+    testTuning();
+    testIsolation();
+    testResonanceLevel();
+    testFollow();
+    testSibilance();
+    testVocoder();
+    testSatellitePaths();
+    testSources();
+    testLfo();
+    testOscillatorsHoldLevel();
+    testNonFiniteInput();
+    testSampleRates();
+    testSequencer();
+    testPanPattern();
+    testCost();
+    std::printf(failures ? "\n%d check(s) FAILED\n" : "\nAll checks passed\n", failures);
+    return failures ? 1 : 0;
+}

@@ -1,0 +1,126 @@
+# Filterdirk
+
+**A filter bank you play like an instrument.** Free and open source, for [VCV Rack 2](https://vcvrack.com), by [dirk.works](https://dirk.works).
+
+Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that you sweep, draw, morph and freeze. Feed it a second sound and it is a vocoder. Give it nothing at all and it still makes music from its own oscillator bank. Around the core stand satellites of the same width that put every band under your hands.
+
+<img src="docs/images/tower.png" alt="The four modules stacked: Filterdirk, Bands, Seq and Pan" width="420">
+
+| Module | What it does |
+|---|---|
+| **Filterdirk** | The core: filter bank, vocoder, scanning window, four shapes you draw and morph between, freeze, LFO, three sound sources. |
+| **Filterdirk Bands** | Sixteen faders and mutes with a meter in every fader, CV per band, every band on its own output channel. |
+| **Filterdirk Seq** | Plucks the bands with sixteen envelopes, from the core's clock, its own, or a trigger per band. |
+| **Filterdirk Pan** | Places each band in the stereo field: width, rotate, drift, CV per band. |
+
+All four are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
+
+Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk).
+
+## Five minutes with it
+
+1. Patch any sound into **IN** and take **L** and **R** out. You hear it through sixteen band-pass filters that add back up to the original.
+2. Turn **WIDTH** down and move **SCAN**: a window slides over the bands.
+3. Drag across the display. That draws shape A. Pick B, C or D under the pad and draw those too.
+4. Drag the dot in the **morph pad** to glide between the four shapes.
+5. Patch a synth into **CAR** and turn **FOLLOW** up: a vocoder.
+6. Put **Bands** next to the core or right below it. The faders are live at once, and a violet light shows the link.
+7. Add **Seq**, click a few step buttons, set CARRIER to OSC: the bands play an arpeggio over fifths and octaves.
+8. Add **Pan** and turn SCATTER up: every band starts to drift on its own.
+
+Or open one of the [example patches](patches/). They use only Filterdirk and Rack's Audio module.
+
+| Patch | What you hear |
+|---|---|
+| 01 Fifths arpeggio | The oscillator bank plucked by Seq, every note drifting in stereo. No input needed. |
+| 02 Resonator rain | Noise through ringing bands, plucked at random: tuned drops. |
+| 03 Scanner drone | The core alone: a narrow window sweeping slowly through the chord. |
+| 04 Rhythm vocoder | Two towers: one makes noise bursts, the other lets them open and close a chord. |
+
+## Reading a panel
+
+Colour means the same thing on every module:
+
+- **Amber** is sound and value: meters, the shape you draw, a step that plays.
+- **Violet** is control: CV inputs have a violet ring and a violet label.
+- **Red** is mute.
+- **White** is output: every output sits on a white plate, bottom right.
+
+On the core's display and pad the four shapes also borrow red, violet and white, only to tell A, B, C and D apart.
+
+## Measured, not only listened to
+
+Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 76 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
+
+| | |
+|---|---|
+| All bands open, summed to mono | within 2.4 dB of the input (1.6 dB in the even tuning) |
+| What the vocoder hears of a neighbouring band | 12 to 17 dB down, the next one 27 dB |
+| What you hear of a neighbouring band at RES 0 | 7 to 10 dB down: the bands overlap on purpose, that is why they add up flat. It rises with RES. |
+| Tuning | every band within 0.01 cent of an E or a B |
+| Vocoder: output follows the voice | 0.86 mean correlation per band, on a synthetic voice |
+| Sibilants through the vocoder | level with the voice; 11.5 dB too weak without the helper |
+| Fastest pluck | Seq's 0.5 ms attack opens a band in 0.4 ms |
+| A drone left running | no band moves more than 0.05 dB in five minutes |
+| Input that is not a number | never reaches the output, and the engine recovers |
+| Sample rates | 22 to 192 kHz under random settings |
+| Cost | about 1% of one core at 48 kHz |
+
+Every figure in this table comes out of `make test`, which you can run yourself. The voice is made by the test, so nothing depends on recordings that are not in the repository.
+
+What is measured where:
+
+| Tool | Covers |
+|---|---|
+| `make test` | 65 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer and the pan logic. Needs only a C++ compiler. |
+| `test/verify.py` | The unit checks plus the plugin inside a running Rack: the link between the modules, the panels played through Rack's own mouse-event path, two cores side by side, pan, and every example patch. macOS only. |
+
+## Known limits
+
+- The output stage is a soft clipper without oversampling. At high DRIVE on bright material it aliases.
+- STEREO sends alternate bands left and right, so each channel on its own is a comb of bands. The flatness figure above is for the two channels summed.
+- A bypassed core silences its satellites. That is by design, and it is not among the measured checks.
+- Built and measured with Rack 2.6 on macOS (Apple silicon). The code uses nothing platform-specific and the CI builds it on Linux, but it has not been played on Windows or Linux yet.
+- FOLLOW on a signal's own spectrum is an expander, so its loudness depends on the material. The makeup gain was set on music, drums and speech at normal levels; very quiet or very dense material will come out quieter.
+
+## Building
+
+```sh
+# once: download the Rack 2 SDK from https://vcvrack.com/downloads and unpack it as ./Rack-SDK
+make            # build
+make install    # package it and copy it into Rack's plugin folder
+make test       # unit tests, no SDK needed
+```
+
+`make SELFTEST=1` builds the variant with measuring hooks that `test/verify.py` uses. That script builds it itself and puts the normal build back afterwards.
+
+## How it is put together
+
+```
+src/dsp/                  plain C++11, no Rack: this is the instrument
+    FilterBankEngine.hpp      the filter bank, follower, LFO, sources, output stage
+    BandSequencer.hpp         what Seq does
+    PanPattern.hpp            what Pan does
+src/CoreLink.hpp          how core and satellites find and talk to each other
+src/Conventions.hpp       voltages, thresholds and the control rate, the same everywhere
+src/Satellite.hpp         base for every satellite, with "how to add one" at the top
+src/ui.hpp, Layout.hpp    the house style: colours, typefaces, where things sit
+src/Filterdirk*.hpp       one module each: knobs, jacks, patch storage
+src/Filterdirk*.cpp       one panel each
+tools/                    generators for the panel artwork, presets and patches
+test/                     unit tests, analysis, the in-Rack verification
+```
+
+Three decisions shape the code:
+
+- **The sound is separate from Rack.** `src/dsp` has no dependencies, so the same files run in the plugin, in the tests and, later, on hardware. It is also why most of the behaviour can be unit tested.
+- **Core and satellites share a bus, not cables or expander messages.** Rack's expander messages only reach a direct horizontal neighbour, and these modules stack. Each value on the bus is one number behind an atomic. The registry that lets modules find each other is a fixed array, safe when Rack for DAWs runs several engines in one process.
+- **The panel never touches the engine.** The audio thread owns it. Everything the panel shows or changes crosses in atomics at control rate.
+
+To add a satellite, start at the comment at the top of [`src/Satellite.hpp`](src/Satellite.hpp).
+
+## Licence
+
+Free to use, for any music. The source code is GPL-3.0-or-later. The panel design is CC BY-NC-ND 4.0, and a changed version of the plugin needs its own name and look. The bundled typefaces are under the SIL Open Font License. Details in [LICENSE.md](LICENSE.md).
+
+Made by Dirk Scholten. Changes per release are in the [changelog](CHANGELOG.md).

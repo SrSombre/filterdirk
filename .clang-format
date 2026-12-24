@@ -1,0 +1,23 @@
+# House style, close to how the code was written by hand. Run:
+#   clang-format -i src/*.hpp src/*.cpp src/dsp/*.hpp test/*.cpp test/selftest/*.cpp
+BasedOnStyle: LLVM
+IndentWidth: 4
+ColumnLimit: 140
+AccessModifierOffset: -4
+NamespaceIndentation: None
+PointerAlignment: Left
+BreakBeforeBraces: Custom
+BraceWrapping:
+  BeforeElse: true
+AllowShortFunctionsOnASingleLine: All
+AllowShortIfStatementsOnASingleLine: WithoutElse
+AllowShortLoopsOnASingleLine: true
+AllowShortCaseLabelsOnASingleLine: true
+AllowShortEnumsOnASingleLine: true
+AllowShortLambdasOnASingleLine: All
+AlwaysBreakTemplateDeclarations: Yes
+SpacesBeforeTrailingComments: 3
+AlignTrailingComments: true
+SortIncludes: true
+IncludeBlocks: Preserve
+ReflowComments: false

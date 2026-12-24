@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Runs every check there is and writes docs/VERIFICATION.md with the numbers.
+
+  1. unit tests of the engine, the sequencer and the pan logic (make test)
+  2. the link between core and satellites, in a Rack without panels
+  3. the panels played through Rack's mouse-event path, in three arrangements
+  4. two cores side by side, each with its own satellites
+  5. pan, and every example patch, measured inside a running Rack
+
+Steps 2 to 5 need VCV Rack 2 on macOS and a self-test build; this script makes
+one and always restores the normal build afterwards. Rack opens in the
+background and makes no sound.
+
+    python3 test/verify.py
+"""
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RACK_APP = os.environ.get("RACK_APP", "/Applications/VCV Rack 2 Free.app")
+PLUGIN_FOLDER = "plugins-mac-arm64" if platform.machine() == "arm64" else "plugins-mac-x64"
+SELFTEST_LINE = re.compile(
+    r"FD_SELFTEST core (\d+) linked=(\d) g0=([\d.]+) g1=([\d.]+) g3=([\d.]+) g4=\[([\d.]+)\.\.([\d.]+)\] "
+    r"g8=([\d.]+) peak=([\d.]+) rmsL=(-?[\d.]+) rmsR=(-?[\d.]+) pan=(\d)")
+FACT_NAMES = ("linked", "gain1", "gain2", "gain4", "envelope5_min", "envelope5_max", "gain9", "peak", "left_db", "right_db", "pan")
+
+results = []   # (group, what, measured, passed)
+
+
+def sh(command, **kwargs):
+    return subprocess.run(command, shell=True, cwd=ROOT, capture_output=True, text=True, **kwargs)
+
+
+def record(group, what, measured, passed):
+    results.append((group, what, measured, bool(passed)))
+    print("  [%s] %s: %s" % ("ok" if passed else "FAIL", what, measured))
+
+
+def rack_user_folder(patch_path):
+    """A throwaway Rack user folder holding only this plugin and one patch."""
+    user = tempfile.mkdtemp(prefix="filterdirk-test-")
+    plugin = os.path.join(user, PLUGIN_FOLDER, "Filterdirk")
+    os.makedirs(plugin)
+    os.makedirs(os.path.join(user, "autosave"))
+    for item in ("plugin.dylib", "plugin.json", "res", "presets"):
+        source = os.path.join(ROOT, item)
+        (shutil.copytree if os.path.isdir(source) else shutil.copy)(source, os.path.join(plugin, item))
+    shutil.copy(patch_path, os.path.join(user, "autosave", "patch.json"))
+    with open(os.path.join(user, "settings.json"), "w") as f:
+        json.dump({"showTipsOnLaunch": False, "autoCheckUpdates": False, "windowSize": [1200.0, 800.0]}, f)
+    return user
+
+
+def read_log(user):
+    """The last self-test line of every core, the panel test's lines, and anything that looks like trouble."""
+    cores, panel, problems = {}, [], []
+    log = os.path.join(user, "log.txt")
+    if not os.path.exists(log):
+        return cores, panel, ["Rack wrote no log"]
+    for line in open(log, errors="replace"):
+        match = SELFTEST_LINE.search(line)
+        if match:
+            now = dict(zip(FACT_NAMES, (float(x) for x in match.groups()[1:])))
+            before = cores.get(int(match.group(1)))
+            if before:
+                # A core reports once a second. The envelope range and the peak are
+                # kept over the whole run: a slow sequence may skip a band for a second.
+                now["envelope5_min"] = min(now["envelope5_min"], before["envelope5_min"])
+                now["envelope5_max"] = max(now["envelope5_max"], before["envelope5_max"])
+                now["peak"] = max(now["peak"], before["peak"])
+            cores[int(match.group(1))] = now
+        if "UITEST" in line:
+            panel.append(line.split("UITEST", 1)[1].strip())
+        # Signal 15 is this script closing Rack, not a crash.
+        if "Could not" in line or (" fatal " in line and "Fatal signal 15" not in line):
+            problems.append(line.strip())
+    return cores, panel, problems
+
+
+def run_patch(name, seconds=7, with_panels=True):
+    """Runs one patch from build/testpatches or patches/ and returns what the cores measured."""
+    for folder in ("build/testpatches", "patches"):
+        path = os.path.join(ROOT, folder, name + ".vcv")
+        if os.path.exists(path):
+            break
+    user = rack_user_folder(path)
+    try:
+        if with_panels:
+            subprocess.run(["open", "-g", "-n", "-a", RACK_APP, "--args", "-u", user])
+            time.sleep(seconds)
+            subprocess.run(["pkill", "-f", "Rack -u " + user])
+            time.sleep(1)
+        else:
+            # Headless Rack runs until it reads a line from standard input.
+            rack = subprocess.Popen([os.path.join(RACK_APP, "Contents/MacOS/Rack"), "-u", user, "-h"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(seconds)
+            rack.communicate(b"\n", timeout=20)
+        return read_log(user)
+    finally:
+        shutil.rmtree(user, ignore_errors=True)
+
+
+def run_panel_test(layout):
+    """Lets the self-test build play the panels with the mouse; it closes Rack itself when done."""
+    user = rack_user_folder(os.path.join(ROOT, "build", "testpatches", "panel_%s.vcv" % layout))
+    shots = os.path.join(ROOT, "build", "uitest_" + layout)
+    os.makedirs(shots, exist_ok=True)
+    try:
+        subprocess.run(["open", "-g", "-n", "-W", "--env", "FD_UITEST=" + shots, "-a", RACK_APP, "--args", "-u", user], timeout=180)
+        return read_log(user)
+    finally:
+        shutil.rmtree(user, ignore_errors=True)
+
+
+def facts(core):
+    return "peak %.2f, L %.0f dB, R %.0f dB" % (core["peak"], core["left_db"], core["right_db"])
+
+
+def check_engine():
+    print("1. Unit tests")
+    run = sh("make test")
+    for line in run.stdout.splitlines():
+        match = re.match(r"\s+\[(ok|FAIL)\] (.*)", line)
+        if match:
+            results.append(("Unit tests", match.group(2), "", match.group(1) == "ok"))
+    count = sum(1 for r in results if r[0] == "Unit tests")
+    print("  [%s] %d checks" % ("ok" if run.returncode == 0 else "FAIL", count))
+    if run.returncode != 0 and count == 0:
+        results.append(("Unit tests", "the tests build and run", run.stderr[-200:], False))
+
+
+def check_link():
+    print("2. Link, without panels")
+    cores, _, problems = run_patch("link_row", with_panels=False)
+    c = cores.get(1)
+    ok = c and c["linked"] == 1 and c["gain1"] == 0 and c["gain2"] == 2 and c["gain4"] == 0 and c["gain9"] == 1 \
+        and c["envelope5_min"] < 0.05 and c["envelope5_max"] > 0.95
+    record("Link", "a fader down, a fader up, a mute and the sequencer all arrive at the core",
+           "band 1 x%.0f, band 2 x%.0f, band 4 x%.0f, band 5 swings %.2f to %.2f, band 9 x%.0f" % (
+               c["gain1"], c["gain2"], c["gain4"], c["envelope5_min"], c["envelope5_max"], c["gain9"]) if c else "no data " + " ".join(problems),
+           ok and not problems)
+
+
+def check_panels():
+    print("3. Panels, played with the mouse")
+    expected = ("bands linked, seq linked, pan linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50", "carrier 1", "after two clicks: 2")
+    for layout in ("row", "stack", "mixed"):
+        _, panel, problems = run_panel_test(layout)
+        text = "\n".join(panel)
+        fader = re.search(r"fader 3 0.71 > ([\d.]+)", text)
+        pan = re.search(r"band 1 knob -0.50 > (-?[\d.]+)", text)
+        ok = all(e in text for e in expected) and fader and float(fader.group(1)) < 0.5 and pan and float(pan.group(1)) > -0.2
+        missing = [e for e in expected if e not in text]
+        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan" % layout,
+               "all four linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px" % (fader.group(1) if fader else "?", pan.group(1) if pan else "?")
+               if not missing else "missing: " + "; ".join(missing), ok and not problems)
+
+
+def check_two_cores():
+    print("4. Two cores")
+    cores, _, problems = run_patch("two_cores")
+    a, b = cores.get(1), cores.get(11)
+    ok = a and b and a["gain1"] == 0 and a["gain2"] == 1 and a["gain4"] == 0 and a["envelope5_min"] == 1 \
+        and b["gain1"] == 1 and b["gain2"] == 2 and b["gain4"] == 1 and b["envelope5_min"] < 0.05
+    record("Link", "two cores each take only their own satellites",
+           "first: only its Bands (band 1 x%.0f, band 2 x%.0f); second: only its Seq and Bands (band 1 x%.0f, band 2 x%.0f, band 5 plucked)" % (
+               a["gain1"], a["gain2"], b["gain1"], b["gain2"]) if a and b else "no data", ok and not problems)
+
+
+def check_patches():
+    print("5. Pan and the example patches, in a running Rack")
+    cores, _, problems = run_patch("pan_hard_left")
+    c = cores.get(1)
+    record("Pan", "all bands hard left: the right channel is silent", facts(c) if c else "no data",
+           c and c["pan"] == 1 and c["right_db"] < -80 and c["left_db"] > -30 and not problems)
+    cores, _, problems = run_patch("pan_bypassed")
+    c = cores.get(1)
+    record("Pan", "Pan bypassed: the core's own stereo spread is back", facts(c) if c else "no data",
+           c and c["pan"] == 0 and abs(c["left_db"] - c["right_db"]) < 3 and not problems)
+
+    def example(name, check, describe):
+        cores, _, problems = run_patch(name)
+        try:
+            ok, measured = bool(check(cores)), describe(cores)
+        except KeyError:
+            ok, measured = False, "a core reported nothing"
+        record("Example patches", name, measured + ("; " + problems[0] if problems else ""), ok and not problems)
+
+    audible = lambda c: 0.05 < c["peak"] < 1.9 and max(c["left_db"], c["right_db"]) > -30
+    example("01 Fifths arpeggio",
+            lambda c: c[1]["linked"] and c[1]["pan"] and c[1]["envelope5_min"] < 0.2 and c[1]["envelope5_max"] > 0.8 and audible(c[1]),
+            lambda c: "linked, panned, the sequencer opens and closes band 5, " + facts(c[1]))
+    example("02 Resonator rain", lambda c: c[1]["linked"] and c[1]["pan"] and audible(c[1]), lambda c: "linked, panned, " + facts(c[1]))
+    example("03 Scanner drone", lambda c: not c[1]["linked"] and audible(c[1]), lambda c: "the core alone, " + facts(c[1]))
+    example("04 Rhythm vocoder", lambda c: c[1]["linked"] and c[11]["linked"] and c[1]["peak"] > 0.05 and audible(c[11]),
+            lambda c: "both towers linked; bursts " + facts(c[1]) + "; vocoded chord " + facts(c[11]))
+
+
+def write_report():
+    failed = [r for r in results if not r[3]]
+    lines = ["# Verification", "",
+             "Written by `python3 test/verify.py`. Every row is measured; none is judged by ear.",
+             "Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceiling of the output stage.", "",
+             "**%d checks, %d failed.**" % (len(results), len(failed))]
+    groups = []
+    for group, *_ in results:
+        if group not in groups:
+            groups.append(group)
+    for group in groups:
+        rows = [r for r in results if r[0] == group]
+        lines += ["", "## " + group, ""]
+        if any(measured for _, _, measured, _ in rows):
+            lines += ["| Check | Measured | Result |", "|---|---|---|"]
+            lines += ["| %s | %s | %s |" % (what, measured, "pass" if ok else "**FAIL**") for _, what, measured, ok in rows]
+        else:   # the unit tests print their measurement inside the text
+            lines += ["| Check, with what was measured | Result |", "|---|---|"]
+            lines += ["| %s | %s |" % (what, "pass" if ok else "**FAIL**") for _, what, _, ok in rows]
+    with open(os.path.join(ROOT, "docs", "VERIFICATION.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n%d checks, %d failed. Report: docs/VERIFICATION.md" % (len(results), len(failed)))
+    return not failed
+
+
+def main():
+    check_engine()
+    if platform.system() != "Darwin" or not os.path.isdir(RACK_APP):
+        print("Skipping the in-Rack checks: they need VCV Rack 2 on macOS (set RACK_APP to its path).")
+        sys.exit(0 if write_report() else 1)
+
+    print("building the self-test variant")
+    sh("make clean")
+    try:
+        build = sh("make SELFTEST=1")
+        if build.returncode != 0:
+            print(build.stderr[-2000:])
+            sys.exit(1)
+        sh("python3 tools/make_patches.py")
+        check_link()
+        check_panels()
+        check_two_cores()
+        check_patches()
+    finally:
+        # Never leave a self-test binary behind for `make dist` to package.
+        print("restoring the normal build")
+        sh("make clean")
+        sh("make")
+    sys.exit(0 if write_report() else 1)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""Writes the example patches (patches/), the factory presets (presets/) and
+the patches the tests use (build/testpatches/).
+
+The examples use only Filterdirk modules and Rack's own Audio module, so they
+open on any installation. Every one is measured by test/verify.py.
+Controls are named, not numbered: module_ids.py reads the numbers from src/.
+
+    python3 tools/make_patches.py
+"""
+import json
+import os
+
+from module_ids import BANDS, CORE, NUM_BANDS, PAN, ROOT, SEQ
+
+CABLE_COLOR = "#ffa21f"
+PANEL_HP = 34
+EXTERNAL, NOISE, OSCILLATORS = 0, 1, 2                           # the core's CARRIER switch
+OPEN, PLAY, REST = 0, 1, 2                                       # a step button in Seq
+FORWARD, REVERSE, PENDULUM, RANDOM, ALL = 0, 1, 2, 3, 4          # Seq's DIRECTION
+UNITY = 0.70710678                                               # a Bands fader at 0 dB
+
+
+def params(module, **values):
+    """params(CORE, SCAN_PARAM=0.3) or, for a per-band control, params(BANDS, FADER_PARAMS={0: 0.0})."""
+    result = []
+    for name, value in values.items():
+        if isinstance(value, dict):
+            result += [{"id": module.param[name] + band, "value": float(v)} for band, v in value.items()]
+        else:
+            result.append({"id": module.param[name], "value": float(value)})
+    return result
+
+
+def module(module_id, model, column, row, prm=None, data=None, bypass=False):
+    m = {"id": module_id, "plugin": "Filterdirk", "model": model, "params": prm or [], "pos": [column * PANEL_HP, row]}
+    if data:
+        m["data"] = data
+    if bypass:
+        m["bypass"] = True
+    return m
+
+
+def audio(module_id, column, row):
+    return {"id": module_id, "plugin": "Core", "model": "AudioInterface2", "params": [], "pos": [column * PANEL_HP, row]}
+
+
+def cable(cable_id, from_module, output, to_module, to_input):
+    return {"id": cable_id, "outputModuleId": from_module, "outputId": output, "inputModuleId": to_module,
+            "inputId": to_input, "color": CABLE_COLOR}
+
+
+def to_audio(core_id, audio_id, first_cable=1):
+    return [cable(first_cable, core_id, CORE.output["LEFT_OUTPUT"], audio_id, 0),
+            cable(first_cable + 1, core_id, CORE.output["RIGHT_OUTPUT"], audio_id, 1)]
+
+
+def patch(modules, cables=()):
+    return {"version": "2.6.6", "modules": modules, "cables": list(cables)}
+
+
+def all_bands(value):
+    return {band: value for band in range(NUM_BANDS)}
+
+
+EXAMPLES = {
+    # A tune without any input: the oscillator bank is an open fifth over seven
+    # octaves, Seq plucks it, Pan lets every note drift.
+    "01 Fifths arpeggio": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, RESONANCE_PARAM=0.3, LFO_RATE_PARAM=2.6, DRIVE_PARAM=0.8)),
+        module(2, "FilterdirkSeq", 0, 1, params(SEQ, ATTACK_PARAM=0.05, DECAY_PARAM=0.55, DIRECTION_PARAM=PENDULUM),
+               {"modes": [OPEN, OPEN, PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, OPEN, OPEN, OPEN, OPEN]}),
+        module(3, "FilterdirkPan", 0, 2, params(PAN, SCATTER_PARAM=0.35, RATE_PARAM=-2.5)),
+        audio(9, 1, 0)], to_audio(1, 9)),
+
+    # Noise through ringing bands, plucked at random: tuned drops.
+    "02 Resonator rain": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE, RESONANCE_PARAM=0.8, LFO_RATE_PARAM=3.2, DRIVE_PARAM=2)),
+        module(2, "FilterdirkSeq", 0, 1, params(SEQ, ATTACK_PARAM=0, DECAY_PARAM=0.5, DIRECTION_PARAM=RANDOM), {"modes": [PLAY] * NUM_BANDS}),
+        module(3, "FilterdirkPan", 0, 2, params(PAN, WIDTH_PARAM=1.6, ROTATE_PARAM=0.25)),
+        audio(9, 1, 0)], to_audio(1, 9)),
+
+    # The core alone: a narrow window sweeps slowly through the chord.
+    "03 Scanner drone": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, WIDTH_PARAM=0.32, LFO_SWEEP_PARAM=0.85, LFO_RATE_PARAM=-2.5,
+                                             LFO_SHAPE_PARAM=1, STEREO_PARAM=1, RESONANCE_PARAM=0.2)),
+        audio(9, 1, 0)], to_audio(1, 9)),
+
+    # A vocoder with no voice: the left tower makes noise bursts, the right tower
+    # lets them open and close a chord. Swap the cable into IN for your own voice.
+    "04 Rhythm vocoder": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE, RESONANCE_PARAM=0.35, LFO_RATE_PARAM=3.0)),
+        module(2, "FilterdirkSeq", 0, 1, params(SEQ, ATTACK_PARAM=0, DECAY_PARAM=0.3),
+               {"modes": [PLAY, REST, PLAY, REST, PLAY, PLAY, REST, PLAY, REST, PLAY, PLAY, REST, PLAY, REST, PLAY, REST]}),
+        module(11, "Filterdirk", 1, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, FOLLOW_PARAM=1, SMOOTH_PARAM=0.2, RESONANCE_PARAM=0.15)),
+        module(12, "FilterdirkBands", 1, 1),
+        audio(9, 2, 0)],
+        [cable(1, 1, CORE.output["LEFT_OUTPUT"], 11, CORE.input["IN_INPUT"])] + to_audio(11, 9, 2)),
+}
+
+# What the link test sets, and test/verify.py expects to arrive at the core.
+LINK_BANDS = params(BANDS, FADER_PARAMS={0: 0.0, 1: 1.0}, MUTE_PARAMS={3: 1})
+LINK_SEQ_MODES = [OPEN, OPEN, OPEN, OPEN, PLAY, REST, PLAY] + [OPEN] * (NUM_BANDS - 7)
+NOISE_CORE = params(CORE, SOURCE_PARAM=NOISE, LFO_RATE_PARAM=3.0)
+
+
+def tower(layout):
+    """Core, Bands, Seq and Pan in one of three arrangements, for the panel test."""
+    places = {"row": [(1, 0), (2, 0), (3, 0)], "stack": [(0, 1), (0, 2), (0, 3)], "mixed": [(0, 1), (1, 1), (1, 0)]}[layout]
+    return patch([module(1, "Filterdirk", 0, 0),
+                  module(2, "FilterdirkBands", *places[0]),
+                  module(3, "FilterdirkSeq", *places[1]),
+                  module(4, "FilterdirkPan", *places[2])])
+
+
+TESTS = {
+    # A row, run without panels: the link has to work from the modules alone.
+    "link_row": patch([
+        dict(module(1, "Filterdirk", 0, 0, NOISE_CORE), rightModuleId=2),
+        dict(module(2, "FilterdirkBands", 1, 0, LINK_BANDS), leftModuleId=1, rightModuleId=3),
+        dict(module(3, "FilterdirkSeq", 2, 0, data={"modes": LINK_SEQ_MODES}), leftModuleId=2)]),
+    # Two cores. The first has Bands under it; the second has Seq under it and its own Bands beside it.
+    "two_cores": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkBands", 0, 1, params(BANDS, FADER_PARAMS={0: 0.0}, MUTE_PARAMS={3: 1})),
+        module(11, "Filterdirk", 1.2, 0, NOISE_CORE),
+        module(12, "FilterdirkSeq", 1.2, 1, data={"modes": LINK_SEQ_MODES}),
+        module(13, "FilterdirkBands", 2.2, 0, params(BANDS, FADER_PARAMS={1: 1.0}))]),
+    "pan_hard_left": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE)),
+        module(3, "FilterdirkPan", 0, 1, params(PAN, PAN_PARAMS=all_bands(-1)))]),
+    "pan_bypassed": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE)),
+        module(3, "FilterdirkPan", 0, 1, params(PAN, PAN_PARAMS=all_bands(-1)), bypass=True)]),
+    # The panel test plays these with the mouse, in three arrangements.
+    "panel_row": tower("row"),
+    "panel_stack": tower("stack"),
+    "panel_mixed": tower("mixed"),
+}
+
+
+# ── factory presets of the core ───────────────────────────────────────────────
+TOP = NUM_BANDS - 1
+FLAT = [1.0] * NUM_BANDS
+LOWS = [round(max(0.0, min(1.0, 1.15 - 1.3 * band / TOP)), 3) for band in range(NUM_BANDS)]
+HIGHS = [round(max(0.0, min(1.0, 1.3 * band / TOP - 0.15)), 3) for band in range(NUM_BANDS)]
+COMB = [1.0 if band % 2 == 0 else 0.12 for band in range(NUM_BANDS)]
+DEFAULT_SHAPES = [FLAT, LOWS, HIGHS, COMB]
+# Four vowel-like shapes to morph between.
+VOWELS = [[.2, .35, .6, .9, 1, .8, .45, .5, .75, .6, .3, .25, .35, .2, .1, .05],
+          [.5, .9, 1, .5, .2, .1, .1, .15, .3, .6, .95, 1, .6, .3, .2, .1],
+          [.4, .8, 1, .9, .6, .5, .3, .15, .1, .1, .2, .15, .1, .05, .05, .02],
+          [.3, .6, 1, .8, .4, .2, .25, .5, .9, 1, .6, .4, .3, .2, .1, .05]]
+# Every preset starts from the module's own defaults, so it sets all of the core's knobs.
+CORE_DEFAULTS = dict(SCAN_PARAM=0.5, WIDTH_PARAM=1, RESONANCE_PARAM=0, SHIFT_PARAM=0, FOLLOW_PARAM=0, SMOOTH_PARAM=0.35,
+                     MORPH_X_PARAM=0, MORPH_Y_PARAM=0, LFO_RATE_PARAM=0, LFO_SWEEP_PARAM=0, LFO_WAVE_PARAM=0,
+                     LFO_SPREAD_PARAM=0.5, LFO_SHAPE_PARAM=0, DRIVE_PARAM=1, STEREO_PARAM=0.5, SOURCE_PARAM=EXTERNAL, FREEZE_PARAM=0)
+
+
+def preset(shapes=DEFAULT_SHAPES, **changes):
+    return {"plugin": "Filterdirk", "model": "Filterdirk", "params": params(CORE, **dict(CORE_DEFAULTS, **changes)),
+            "data": {"editShape": 0, "tuning": 0, "sibilance": 1.0, "shapes": shapes}}
+
+
+PRESETS = {
+    "01 Filter bank": preset(),
+    "02 Vocoder - patch a carrier": preset(FOLLOW_PARAM=1, RESONANCE_PARAM=0.13, SMOOTH_PARAM=0.3),
+    "03 Noise whisper": preset(SOURCE_PARAM=NOISE, FOLLOW_PARAM=1, SMOOTH_PARAM=0.25),
+    "04 Scanner": preset(WIDTH_PARAM=0.28, RESONANCE_PARAM=0.2, LFO_SWEEP_PARAM=0.85, LFO_RATE_PARAM=-2, LFO_SHAPE_PARAM=1),
+    "05 Travelling wave": preset(LFO_WAVE_PARAM=0.9, LFO_SPREAD_PARAM=1, STEREO_PARAM=1, RESONANCE_PARAM=0.06),
+    "06 Vowels - morph me": preset(VOWELS, RESONANCE_PARAM=0.28, MORPH_X_PARAM=0.5, MORPH_Y_PARAM=0.5, STEREO_PARAM=0.7),
+    "07 Resonant drone": preset(SOURCE_PARAM=OSCILLATORS, RESONANCE_PARAM=0.64, LFO_WAVE_PARAM=0.6, LFO_SPREAD_PARAM=0.75,
+                                LFO_RATE_PARAM=-3, LFO_SHAPE_PARAM=4, STEREO_PARAM=1, DRIVE_PARAM=0.8),
+}
+
+
+def write(folder, patches, extension=".vcv"):
+    os.makedirs(folder, exist_ok=True)
+    for name, content in patches.items():
+        with open(os.path.join(folder, name + extension), "w") as f:
+            json.dump(content, f, indent=1 if extension == ".vcvm" else None)
+
+
+def main():
+    write(os.path.join(str(ROOT), "patches"), EXAMPLES)
+    write(os.path.join(str(ROOT), "build", "testpatches"), TESTS)
+    write(os.path.join(str(ROOT), "presets", "Filterdirk"), PRESETS, ".vcvm")
+    print("wrote %d example patches, %d presets and %d test patches" % (len(EXAMPLES), len(PRESETS), len(TESTS)))
+
+
+if __name__ == "__main__":
+    main()

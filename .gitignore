@@ -1,0 +1,15 @@
+# The Rack SDK is downloaded, not committed (see README, Building)
+/Rack-SDK
+/dep
+
+# Build output
+/build
+/dist
+plugin.dylib
+plugin.so
+plugin.dll
+
+# Local
+/archive
+.DS_Store
+__pycache__/

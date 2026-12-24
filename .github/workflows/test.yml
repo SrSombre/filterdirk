@@ -1,0 +1,27 @@
+name: Unit tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # The unit tests cover everything under src/dsp and need only a C++ compiler.
+      - run: make test
+      # The generators must run from a clean checkout and leave the committed files as they are.
+      - run: python3 tools/build_panels.py && python3 tools/make_patches.py && git diff --exit-code -- res presets patches
+
+  # The plugin itself, against the Rack SDK, the way the VCV Library builds it.
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libglu1-mesa-dev jq zstd
+      - run: curl -sSL -o sdk.zip https://vcvrack.com/downloads/Rack-SDK-latest-lin-x64.zip && unzip -q sdk.zip
+      - run: make RACK_DIR=Rack-SDK
