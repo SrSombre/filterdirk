@@ -5,6 +5,7 @@
 #ifdef FD_SELFTEST
 #include "Filterdirk.hpp"
 #include "FilterdirkBands.hpp"
+#include "FilterdirkMod.hpp"
 #include "FilterdirkPan.hpp"
 #include "FilterdirkSeq.hpp"
 #include <functional>
@@ -13,7 +14,7 @@ namespace {
 
 struct UiTest {
     std::string outputFolder;
-    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr;
+    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr, *mod = nullptr;
 
     struct Step {
         int framesAfter;   // frames to wait before the next step
@@ -85,7 +86,7 @@ struct UiTest {
         then(30, [this]() {
             // A tower needs a tall window, a row a wide one.
             bool stacked = bands->box.pos.y > core->box.pos.y + 1.f;
-            APP->window->setSize(stacked ? Vec(900, 1000) : Vec(1500, 520));
+            APP->window->setSize(stacked ? Vec(900, 1100) : Vec(1700, 520));
             INFO("UITEST layout: %s", stacked ? "stacked under the core" : "side by side");
         });
         // Three times: the first call changes the zoom, and only then is the offset right.
@@ -162,9 +163,21 @@ struct UiTest {
             INFO("UITEST pan: band 1 knob -0.50 > %.2f, WIDTH 1.00 > %.2f, band 1 now at %.2f", param(pan, FilterdirkPan::PAN_PARAMS),
                  param(pan, FilterdirkPan::WIDTH_PARAM), module->positionShown[0].load());
         });
+        // Mod: channel 3 becomes an envelope with a longer attack, channel 5 gets FM, the chain goes to LOOP.
+        then(15, [this]() {
+            click(centreOf(mod, FilterdirkMod::MODE_PARAMS + 2));
+            dragBy(centreOf(mod, FilterdirkMod::FIRST_PARAMS + 2), -60.f);
+            click(centreOf(mod, FilterdirkMod::FM_PARAMS + 4));
+            click(centreOf(mod, FilterdirkMod::CHAIN_PARAM));
+        });
         then(5, [this]() {
-            INFO("UITEST link: bands %s, seq %s, pan %s", linked(bands) ? "linked" : "NOT linked", linked(seq) ? "linked" : "NOT linked",
-                 linked(pan) ? "linked" : "NOT linked");
+            INFO("UITEST mod: channel 3 mode %.0f (expected 1), its knob 0.50 > %.2f (60 px up), FM 5 = %.0f (expected 1), chain %.0f (expected 1)",
+                 param(mod, FilterdirkMod::MODE_PARAMS + 2), param(mod, FilterdirkMod::FIRST_PARAMS + 2), param(mod, FilterdirkMod::FM_PARAMS + 4),
+                 param(mod, FilterdirkMod::CHAIN_PARAM));
+        });
+        then(5, [this]() {
+            INFO("UITEST link: bands %s, seq %s, pan %s, mod %s", linked(bands) ? "linked" : "NOT linked", linked(seq) ? "linked" : "NOT linked",
+                 linked(pan) ? "linked" : "NOT linked", linked(mod) ? "linked" : "NOT linked");
         });
         // A faster LFO so the sequence moves while the picture is taken.
         then(150, [this]() { dragBy(centreOf(core, Filterdirk::LFO_RATE_PARAM), -160.f); });
@@ -192,8 +205,9 @@ struct UiTest {
             if (w->module->model == modelFilterdirkBands) bands = w;
             if (w->module->model == modelFilterdirkSeq) seq = w;
             if (w->module->model == modelFilterdirkPan) pan = w;
+            if (w->module->model == modelFilterdirkMod) mod = w;
         }
-        return core && bands && seq && pan;
+        return core && bands && seq && pan && mod;
     }
 
     void frame(ModuleWidget* caller) {

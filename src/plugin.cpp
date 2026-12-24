@@ -8,4 +8,5 @@ void init(Plugin* p) {
     p->addModel(modelFilterdirkBands);
     p->addModel(modelFilterdirkSeq);
     p->addModel(modelFilterdirkPan);
+    p->addModel(modelFilterdirkMod);
 }

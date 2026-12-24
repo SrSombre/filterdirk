@@ -1,6 +1,7 @@
 // Offline unit tests for everything under src/dsp. Build and run with `make test`.
 // They measure rather than listen, need no Rack, and print the measured value
 // next to every check so a failure says how far off it is.
+#include "../src/dsp/BandModulator.hpp"
 #include "../src/dsp/BandSequencer.hpp"
 #include "../src/dsp/FilterBankEngine.hpp"
 #include "../src/dsp/PanPattern.hpp"
@@ -796,6 +797,215 @@ void testPanPattern() {
           "scatter at full width uses the whole field and never leaves it");
 }
 
+// Runs the modulator like the module does: settings every 32 samples, time every sample.
+template <class EachSample>
+void runModulator(BandModulator& modulator, const ModSettings& settings, float seconds, EachSample eachSample) {
+    const float sampleTime = 1.f / SAMPLE_RATE;
+    int total = (int)(seconds * SAMPLE_RATE + 0.5f);
+    for (int i = 0; i < total; i++) {
+        if (i % 32 == 0) modulator.set(settings);
+        modulator.process(sampleTime);
+        eachSample(i);
+    }
+}
+
+// How many times a level crossed the middle going up.
+struct Risings {
+    int count = 0;
+    void add(float level) {
+        if (started && !high && level > 0.5f) count++;
+        high = level > 0.5f;
+        started = true;   // a level that starts high has not risen
+    }
+
+private:
+    bool high = false, started = false;
+};
+
+void testModulator() {
+    section("Mod: sixteen LFOs and envelopes");
+    check(std::fabs(modLfoHertz(0.f) - 1.f / 32.f) < 1e-5f && std::fabs(modLfoHertz(0.5f) - 1.f) < 1e-5f && std::fabs(modLfoHertz(1.f) - 32.f) < 1e-3f,
+          "an LFO runs from %.3f to %.0f Hz, 1 Hz in the middle", modLfoHertz(0.f), modLfoHertz(1.f));
+    check(std::fabs(modAttackSeconds(0.f) - 0.001f) < 1e-6f && std::fabs(modAttackSeconds(1.f) - 10.f) < 1e-3f &&
+              std::fabs(modDecaySeconds(0.f) - 0.005f) < 1e-6f && std::fabs(modDecaySeconds(1.f) - 20.f) < 1e-3f,
+          "attack runs from 1 ms to 10 s, decay from 5 ms to 20 s");
+
+    // Free-running LFOs.
+    BandModulator modulator;
+    ModSettings settings;
+    Range each[NUM_BANDS], opposite;
+    Risings cycles;
+    runModulator(modulator, settings, 4.f, [&](int) {
+        for (int b = 0; b < NUM_BANDS; b++) each[b].add(modulator.level[b]);
+        opposite.add(modulator.level[0] + modulator.level[NUM_BANDS / 2]);
+        cycles.add(modulator.level[0]);
+    });
+    bool fullRange = true;
+    for (int b = 0; b < NUM_BANDS; b++) fullRange = fullRange && each[b].low < 0.001f && each[b].high > 0.999f;
+    check(fullRange, "every LFO uses the whole range, 0 to 1");
+    check(cycles.count == 4, "the default rate is 1 Hz: %d cycles in 4 s", cycles.count);
+    check(std::fabs(opposite.low - 1.f) < 0.0005f && std::fabs(opposite.high - 1.f) < 0.0005f,
+          "after a reset the LFOs form one wave: channel 9 stays half a cycle from channel 1 (sum %.4f to %.4f)", opposite.low, opposite.high);
+
+    modulator.reset();
+    settings = ModSettings();
+    settings.channel[0].first = 1.f;
+    settings.channel[1].speedOctaves = 1.f;
+    Risings fast, doubled;
+    runModulator(modulator, settings, 2.f, [&](int) {
+        fast.add(modulator.level[0]);
+        doubled.add(modulator.level[1]);
+    });
+    check(fast.count == 64, "the rate knob fully up is 32 Hz: %d cycles in 2 s", fast.count);
+    check(doubled.count == 4, "one octave of speed doubles a channel: %d cycles in 2 s at 1 Hz", doubled.count);
+
+    // Shapes.
+    check(std::fabs(modLfoLevel(0.f, 0.f)) < 1e-6f && std::fabs(modLfoLevel(0.f, 0.5f) - 1.f) < 1e-6f, "a sine starts at the bottom and tops half way");
+    check(std::fabs(modLfoLevel(0.25f, 0.25f) - 0.5f) < 1e-6f && std::fabs(modLfoLevel(0.5f, 0.25f) - 0.25f) < 1e-6f &&
+              modLfoLevel(0.75f, 0.25f) == 1.f && modLfoLevel(0.75f, 0.75f) == 0.f,
+          "the shape knob glides from sine through triangle and saw to square");
+    modulator.reset();
+    settings = ModSettings();
+    for (int b = 0; b < NUM_BANDS; b++) {
+        settings.channel[b].first = 0.9f;
+        settings.channel[b].second = 1.f;
+    }
+    Range all, jump;
+    float last[NUM_BANDS] = {};
+    bool started = false;
+    double difference = 0.;
+    int samples = 0;
+    runModulator(modulator, settings, 4.f, [&](int) {
+        for (int b = 0; b < NUM_BANDS; b++) {
+            all.add(modulator.level[b]);
+            if (started) jump.add(std::fabs(modulator.level[b] - last[b]));
+            last[b] = modulator.level[b];
+        }
+        started = true;
+        difference += std::fabs(modulator.level[0] - modulator.level[1]);
+        samples++;
+    });
+    check(all.low >= 0.f && all.high <= 1.f && all.span() > 0.9f, "the random shape uses the range and stays inside it: %.2f to %.2f", all.low, all.high);
+    check(jump.high < 0.01f, "the random shape glides, it never jumps: largest step %.4f", jump.high);
+    check(difference / samples > 0.1, "random channels are unrelated to each other: mean difference %.2f", difference / samples);
+
+    // Envelopes: 10 ms attack, 500 ms decay.
+    const float attackKnob = std::log(0.010f / MOD_ATTACK_SHORTEST) / std::log(MOD_ATTACK_LONGEST / MOD_ATTACK_SHORTEST);
+    const float decayKnob = std::log(0.5f / MOD_DECAY_SHORTEST) / std::log(MOD_DECAY_LONGEST / MOD_DECAY_SHORTEST);
+    modulator.reset();
+    settings = ModSettings();
+    settings.channel[2].mode = ModMode::Envelope;
+    settings.channel[2].first = attackKnob;
+    settings.channel[2].second = decayKnob;
+    Range untouched;
+    runModulator(modulator, settings, 0.2f, [&](int) { untouched.add(modulator.level[2]); });
+    check(untouched.high == 0.f, "an envelope rests at zero until it is triggered");
+    modulator.trigger(2);
+    int peakAt = -1, restAt = -1;
+    float halfway = 0.f;
+    runModulator(modulator, settings, 1.f, [&](int i) {
+        float level = modulator.level[2];
+        if (peakAt < 0 && level >= 1.f) peakAt = i;
+        if (peakAt >= 0 && restAt < 0 && level <= 0.f) restAt = i;
+        if (i == (int)(0.26f * SAMPLE_RATE)) halfway = level;
+    });
+    float peakMs = peakAt * 1000.f / SAMPLE_RATE, restMs = restAt * 1000.f / SAMPLE_RATE;
+    check(std::fabs(peakMs - 10.f) < 0.2f && std::fabs(restMs - 510.f) < 1.f, "a 10 ms attack tops at %.2f ms, a 500 ms decay is over at %.1f ms",
+          peakMs, restMs);
+    check(halfway > 0.05f && halfway < 0.12f, "the decay is a curve, not a line: %.3f half way", halfway);
+
+    modulator.trigger(2);
+    runModulator(modulator, settings, 0.1f, [&](int) {});
+    float before = modulator.level[2];
+    modulator.trigger(2);
+    runModulator(modulator, settings, 0.0001f, [&](int) {});
+    check(before > 0.2f && modulator.level[2] >= before, "a trigger during the decay rises from where the envelope is: %.2f, then %.2f", before,
+          modulator.level[2]);
+    modulator.trigger(0);
+    Range lfoAfterTrigger;
+    runModulator(modulator, settings, 0.001f, [&](int) { lfoAfterTrigger.add(modulator.level[0]); });
+    check(lfoAfterTrigger.span() < 0.01f, "a trigger does nothing to an LFO");
+
+    // A chain: 8 Hz LFOs one after another, so a lap of sixteen takes 2 s.
+    BandModulator chain;
+    settings = ModSettings();
+    settings.chain = ChainMode::Loop;
+    for (int b = 0; b < NUM_BANDS; b++) settings.channel[b].speedOctaves = 3.f;
+    int mostAtOnce = 0, order[64], visits = 0, lastPlaying = -1;
+    runModulator(chain, settings, 4.f, [&](int) {
+        int open = 0;
+        for (int b = 0; b < NUM_BANDS; b++)
+            if (chain.level[b] > 0.f) open++;
+        mostAtOnce = std::max(mostAtOnce, open);
+        int playing = chain.chainPosition();
+        if (playing != lastPlaying && visits < 64) order[visits++] = playing;
+        lastPlaying = playing;
+    });
+    bool inOrder = visits >= 32;
+    for (int i = 0; i < visits && i < 33; i++) inOrder = inOrder && order[i] == i % NUM_BANDS;
+    check(mostAtOnce == 1, "in a chain one channel plays at a time: at most %d open", mostAtOnce);
+    check(inOrder && (visits == 32 || visits == 33), "a chain plays channel 1 to 16 in order and starts again: %d steps in 4 s", visits);
+
+    chain.reset();
+    settings.chain = ChainMode::Once;
+    settings.channel[5].mode = ModMode::Envelope;   // an envelope takes its own time in the chain
+    settings.channel[5].first = attackKnob;
+    settings.channel[5].second = decayKnob;
+    float envelopePeak = 0.f;
+    runModulator(chain, settings, 3.f, [&](int) { envelopePeak = std::max(envelopePeak, chain.level[5]); });
+    bool allClosed = true;
+    for (int b = 0; b < NUM_BANDS; b++) allClosed = allClosed && chain.level[b] == 0.f;
+    check(allClosed && chain.chainPosition() == -1 && envelopePeak == 1.f, "ONCE plays every channel, envelopes too, and stops with all at zero");
+    chain.reset();
+    runModulator(chain, settings, 0.01f, [&](int) {});
+    check(chain.chainPosition() == 0, "a reset starts the chain again at channel 1");
+
+    // FM: channel 2 follows channel 1, an envelope at rest, so it runs three octaves slower.
+    BandModulator fm;
+    settings = ModSettings();
+    settings.fmDepth = 1.f;
+    settings.channel[0].mode = ModMode::Envelope;
+    settings.channel[1].fm = true;
+    settings.channel[1].second = 0.75f;   // square, to count
+    settings.channel[2].second = 0.75f;
+    Risings slowed, plain;
+    runModulator(fm, settings, 32.f, [&](int) {
+        slowed.add(fm.level[1]);
+        plain.add(fm.level[2]);
+    });
+    check(plain.count == 32 && slowed.count == 4, "full FM from a channel at zero slows the next three octaves: %d cycles against %d", slowed.count,
+          plain.count);
+    fm.reset();
+    settings.fmDepth = 0.f;
+    Risings unmoved;
+    runModulator(fm, settings, 8.f, [&](int) { unmoved.add(fm.level[1]); });
+    check(unmoved.count == 8, "FM DEPTH at zero leaves the speed alone: %d cycles in 8 s", unmoved.count);
+
+    BandModulator broken;
+    settings = ModSettings();
+    for (int b = 0; b < NUM_BANDS; b++) {
+        settings.channel[b].first = settings.channel[b].second = settings.channel[b].speedOctaves = NAN;
+        settings.channel[b].fm = true;
+        settings.channel[b].mode = b % 2 ? ModMode::Envelope : ModMode::Lfo;
+    }
+    settings.fmDepth = NAN;
+    bool finite = true;
+    broken.process(NAN);
+    for (int b = 0; b < NUM_BANDS; b++) broken.trigger(b);
+    runModulator(broken, settings, 0.5f, [&](int) {
+        for (int b = 0; b < NUM_BANDS; b++) finite = finite && broken.level[b] >= 0.f && broken.level[b] <= 1.f;
+    });
+    check(finite, "values that are not a number never leave a channel");
+
+    BandModulator costly;
+    settings = ModSettings();
+    for (int b = 0; b < NUM_BANDS; b++) settings.channel[b].fm = true;
+    auto began = std::chrono::steady_clock::now();
+    runModulator(costly, settings, 10.f, [&](int) {});
+    double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    check(took / 10. < 0.02, "sixteen channels with FM cost %.2f%% of one core at 48 kHz on this machine", 100. * took / 10.);
+}
+
 }   // namespace
 
 int main() {
@@ -814,6 +1024,7 @@ int main() {
     testSampleRates();
     testSequencer();
     testPanPattern();
+    testModulator();
     testCost();
     std::printf(failures ? "\n%d check(s) FAILED\n" : "\nAll checks passed\n", failures);
     return failures ? 1 : 0;

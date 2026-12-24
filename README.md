@@ -12,8 +12,9 @@ Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that
 | **Filterdirk Bands** | Sixteen faders and mutes with a meter in every fader, CV per band, every band on its own output channel. |
 | **Filterdirk Seq** | Plucks the bands with sixteen envelopes, from the core's clock, its own, or a trigger per band. |
 | **Filterdirk Pan** | Places each band in the stereo field: width, rotate, drift, CV per band. |
+| **Filterdirk Mod** | Sixteen LFOs or attack/decay envelopes, one per band, that can run as a chain and modulate each other. Works on its own too: sixteen inputs, sixteen outputs. |
 
-All four are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
+All five are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
 
 Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk). There you can also play the instrument in your browser, on music by [Nachtvorst](https://www.instagram.com/nachtvorstmusic/).
 
@@ -28,7 +29,7 @@ Every control is described in the [manual](MANUAL.md). The same manual, with sou
 7. Add **Seq**, click a few step buttons, set CARRIER to OSC: the bands play an arpeggio over fifths and octaves.
 8. Add **Pan** and turn SCATTER up: every band starts to drift on its own.
 
-No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself. Or open one of the [example patches](patches/). The first four use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
+No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself. Or open one of the [example patches](patches/). All but the fifth use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
 
 | Patch | What you hear |
 |---|---|
@@ -37,6 +38,8 @@ No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself.
 | 03 Scanner drone | The core alone: a narrow window sweeping slowly through the chord. |
 | 04 Rhythm vocoder | Two towers: one makes noise bursts, the other lets them open and close a chord. |
 | 05 Saw through the bank | A sound from outside: a low saw goes in, Seq plucks its harmonics, Pan spreads them. |
+| 06 Wave through the chord | Mod as sixteen LFOs: a wave runs up through the oscillator bank and never quite repeats. |
+| 07 Sixteen envelopes | Mod as sixteen envelopes, fired by the core's LFO, every band ringing longer than the one below. |
 
 ## Reading a panel
 
@@ -51,7 +54,7 @@ On the core's display and pad the four shapes also borrow red, violet and white,
 
 ## Measured, not only listened to
 
-Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 77 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
+Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 108 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
 
 | | |
 |---|---|
@@ -73,7 +76,7 @@ What is measured where:
 
 | Tool | Covers |
 |---|---|
-| `make test` | 65 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer and the pan logic. Needs only a C++ compiler. |
+| `make test` | 90 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer, the pan logic and the modulators. Needs only a C++ compiler. |
 | `test/verify.py` | The unit checks plus the plugin inside a running Rack: the link between the modules, the panels played through Rack's own mouse-event path, two cores side by side, pan, and every example patch. macOS only. |
 
 ## Known limits
@@ -102,6 +105,7 @@ src/dsp/                  plain C++11, no Rack: this is the instrument
     FilterBankEngine.hpp      the filter bank, follower, LFO, sources, output stage
     BandSequencer.hpp         what Seq does
     PanPattern.hpp            what Pan does
+    BandModulator.hpp         what Mod does
 src/CoreLink.hpp          how core and satellites find and talk to each other
 src/Conventions.hpp       voltages, thresholds and the control rate, the same everywhere
 src/Satellite.hpp         base for every satellite, with "how to add one" at the top

@@ -58,8 +58,8 @@ def output_plate(x, y, width, height):
     return rect(x, y, width, height, PLATE, radius=1.5)
 
 
-def control_ring(x):
-    return '  <circle cx="%.3f" cy="%s" r="%s" fill="none" stroke="%s" stroke-width="0.4"/>\n' % (x, JACK_Y, CONTROL_RING_RADIUS, VIOLET)
+def control_ring(x, y=JACK_Y, radius=CONTROL_RING_RADIUS):
+    return '  <circle cx="%.3f" cy="%s" r="%s" fill="none" stroke="%s" stroke-width="0.4"/>\n' % (x, y, radius, VIOLET)
 
 
 def satellite_output_plate():
@@ -113,8 +113,17 @@ def pan():
     return band_columns(48) + rule(72) + rule(108.6) + satellite_output_plate() + control_ring(SATELLITE_INPUT_X[0]) + control_ring(SATELLITE_INPUT_X[1])
 
 
+def mod():
+    trigger_y, master_y = 78.5, 97        # as in src/FilterdirkMod.cpp
+    tight_ring = 4.7                      # sixteen in a row: a little room between them
+    rings = "".join(control_ring(band_x(band), trigger_y, tight_ring) for band in range(NUM_BANDS))
+    return (band_columns(73.5) + rule(85.5) + rule(108.6) + rings
+            + output_plate(1.2, 110, PANEL_WIDTH - 2.4, 14.2)          # sixteen channel outputs
+            + output_plate(151, master_y - 8.6, 17, 14.8))             # all channels
+
+
 def main():
-    panels = {"Filterdirk": core(), "FilterdirkBands": bands(), "FilterdirkSeq": seq(), "FilterdirkPan": pan()}
+    panels = {"Filterdirk": core(), "FilterdirkBands": bands(), "FilterdirkSeq": seq(), "FilterdirkPan": pan(), "FilterdirkMod": mod()}
     for name, shapes in panels.items():
         (RES / (name + ".svg")).write_text(panel(shapes))
     print("wrote %d panels" % len(panels))

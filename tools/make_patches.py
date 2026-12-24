@@ -11,9 +11,10 @@ Controls are named, not numbered: module_ids.py reads the numbers from src/.
     python3 tools/make_patches.py
 """
 import json
+import math
 import os
 
-from module_ids import BANDS, CORE, NUM_BANDS, PAN, ROOT, SEQ
+from module_ids import BANDS, CORE, MOD, NUM_BANDS, PAN, ROOT, SEQ
 
 CABLE_COLOR = "#ffa21f"
 PANEL_HP = 34
@@ -21,6 +22,9 @@ EXTERNAL, NOISE, OSCILLATORS = 0, 1, 2                           # the core's CA
 OPEN, PLAY, REST = 0, 1, 2                                       # a step button in Seq
 FORWARD, REVERSE, PENDULUM, RANDOM, ALL = 0, 1, 2, 3, 4          # Seq's DIRECTION
 VCO_FREQ_PARAM, SAW_OUTPUT = 2, 2                                # Fundamental's VCO
+LFO, ENVELOPE = 0, 1                                             # a channel of Mod
+CHAIN_OFF, CHAIN_LOOP, CHAIN_ONCE = 0, 1, 2                      # Mod's CHAIN
+TWO_SECOND_DECAY = math.log(2 / 0.005) / math.log(20 / 0.005)     # where Mod's decay knob stands for 2 s
 UNITY = 0.70710678                                               # a Bands fader at 0 dB
 
 
@@ -117,6 +121,22 @@ EXAMPLES = {
         saw_oscillator(20, 1, 0, -24),
         audio(9, 1.4, 0)],
         [cable(1, 20, SAW_OUTPUT, 1, CORE.input["IN_INPUT"])] + to_audio(1, 9, 2)),
+
+    # Mod as sixteen LFOs: one wave runs up through the chord, and every fourth
+    # channel runs at its own speed so the picture never quite repeats.
+    "06 Wave through the chord": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, RESONANCE_PARAM=0.3, DRIVE_PARAM=0.8)),
+        module(2, "FilterdirkMod", 0, 1, params(MOD, RATE_PARAM=-1, FIRST_PARAMS={3: 0.56, 7: 0.44, 11: 0.6, 15: 0.4})),
+        module(3, "FilterdirkPan", 0, 2, params(PAN, SCATTER_PARAM=0.3, RATE_PARAM=-2.5)),
+        audio(9, 1, 0)], to_audio(1, 9)),
+
+    # Mod as sixteen envelopes: the core's LFO is the clock, every band gets a
+    # longer decay than the one below it, and FM lets the top ones wobble.
+    "07 Sixteen envelopes": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE, RESONANCE_PARAM=0.75, LFO_RATE_PARAM=1.6, DRIVE_PARAM=1.6)),
+        module(2, "FilterdirkMod", 0, 1, params(MOD, MODE_PARAMS=all_bands(ENVELOPE), FIRST_PARAMS=all_bands(0.05),
+                                                SECOND_PARAMS={band: 0.3 + 0.025 * band for band in range(NUM_BANDS)})),
+        audio(9, 1, 0)], to_audio(1, 9)),
 }
 
 # What the link test sets, and test/verify.py expects to arrive at the core.
@@ -126,12 +146,14 @@ NOISE_CORE = params(CORE, SOURCE_PARAM=NOISE, LFO_RATE_PARAM=3.0)
 
 
 def tower(layout):
-    """Core, Bands, Seq and Pan in one of three arrangements, for the panel test."""
-    places = {"row": [(1, 0), (2, 0), (3, 0)], "stack": [(0, 1), (0, 2), (0, 3)], "mixed": [(0, 1), (1, 1), (1, 0)]}[layout]
+    """Core, Bands, Seq, Pan and Mod in one of three arrangements, for the panel test."""
+    places = {"row": [(1, 0), (2, 0), (3, 0), (4, 0)], "stack": [(0, 1), (0, 2), (0, 3), (0, 4)],
+              "mixed": [(0, 1), (1, 1), (1, 0), (2, 1)]}[layout]
     return patch([module(1, "Filterdirk", 0, 0),
                   module(2, "FilterdirkBands", *places[0]),
                   module(3, "FilterdirkSeq", *places[1]),
-                  module(4, "FilterdirkPan", *places[2])])
+                  module(4, "FilterdirkPan", *places[2]),
+                  module(5, "FilterdirkMod", *places[3])])
 
 
 TESTS = {
@@ -147,6 +169,29 @@ TESTS = {
         module(11, "Filterdirk", 1.2, 0, NOISE_CORE),
         module(12, "FilterdirkSeq", 1.2, 1, data={"modes": LINK_SEQ_MODES}),
         module(13, "FilterdirkBands", 2.2, 0, params(BANDS, FADER_PARAMS={1: 1.0}))]),
+    # Mod below a core, untouched: sixteen 1 Hz LFOs, one wave across the bands.
+    "mod_wave": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkMod", 0, 1)]),
+    # Mod two rows down, so not linked: only its ALL cable into Bands' level CV reaches the core.
+    "mod_all_cable": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkBands", 0, 1),
+        module(3, "FilterdirkMod", 0, 3)],
+        [cable(1, 3, MOD.output["ALL_OUTPUT"], 2, BANDS.input["LEVEL_INPUT"])]),
+    # One Mod clocks another: a 1 Hz square from channel 16 triggers the envelope of channel 1
+    # (1 ms attack, 2 s decay), whose single output drives every band through Bands.
+    "mod_trigger_cable": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkBands", 0, 1),
+        module(3, "FilterdirkMod", 0, 3, params(MOD, SECOND_PARAMS={15: 0.75})),
+        module(4, "FilterdirkMod", 1, 3, params(MOD, MODE_PARAMS={0: ENVELOPE}, FIRST_PARAMS={0: 0.0}, SECOND_PARAMS={0: TWO_SECOND_DECAY}))],
+        [cable(1, 3, MOD.output["CHANNEL_OUTPUTS"] + 15, 4, MOD.input["TRIGGER_INPUTS"]),
+         cable(2, 4, MOD.output["CHANNEL_OUTPUTS"], 2, BANDS.input["LEVEL_INPUT"])]),
+    # Mod playing its sixteen channels once, at 8 Hz: two seconds, then every band is closed.
+    "mod_once": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkMod", 0, 1, params(MOD, CHAIN_PARAM=CHAIN_ONCE, RATE_PARAM=3))]),
     "pan_hard_left": patch([
         module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE)),
         module(3, "FilterdirkPan", 0, 1, params(PAN, PAN_PARAMS=all_bands(-1)))]),

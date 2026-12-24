@@ -1,7 +1,7 @@
 {
   "slug": "Filterdirk",
   "name": "Filterdirk",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "license": "GPL-3.0-or-later",
   "brand": "dirk.works",
   "author": "Dirk Scholten",
@@ -54,6 +54,18 @@
       "tags": [
         "Expander",
         "Panning",
+        "Polyphonic"
+      ]
+    },
+    {
+      "slug": "FilterdirkMod",
+      "name": "Filterdirk Mod",
+      "description": "Sixteen modulators, each an LFO or an attack/decay envelope with its own trigger input and output, that can run one after another as a chain and modulate each other's speed. Next to Filterdirk every channel moves one band, without cables; on its own it is sixteen LFOs and envelopes for anything",
+      "tags": [
+        "Low-frequency oscillator",
+        "Envelope generator",
+        "Function generator",
+        "Expander",
         "Polyphonic"
       ]
     }

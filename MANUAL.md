@@ -1,10 +1,10 @@
 # Filterdirk manual
 
-For Filterdirk 2.0. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
+For Filterdirk 2.1. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
 
 Filterdirk splits sound into sixteen four-pole bands between 62 Hz and 10.5 kHz and lets you decide, per band and per moment, how much comes through. The bands sit on B and E in every octave, so everything that rings, oscillates or gets plucked is in tune with everything else. Used on its own signal it is a filter bank you can sweep, draw and morph. With a second signal on the carrier input it is a vocoder.
 
-All four modules share one idea: **a band's level is the product of everything that touches it**. Shape, window, LFO, fader, mute and sequencer envelope multiply. Nothing overrides anything else.
+The modules share one idea: **a band's level is the product of everything that touches it**. Shape, window, LFO, fader, mute, sequencer envelope and modulator multiply. Nothing overrides anything else.
 
 ## First sound
 
@@ -12,7 +12,7 @@ All four modules share one idea: **a band's level is the product of everything t
 2. Cable **L** and **R** to inputs 1 and 2 of Audio.
 3. Set **CARRIER** to **OSC** or **NSE**: the module makes sound by itself. Or leave it on **EXT** and patch any sound into **IN**. On EXT with nothing in IN it stays silent.
 
-The plugin comes with five example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then Filterdirk). The first four need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
+The plugin comes with seven example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then Filterdirk). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
 
 ## Filterdirk (the core)
 
@@ -120,6 +120,32 @@ Places every band in the stereo field. While it is connected it takes over from 
 | **ROTATE** | CV for ROTATE, 10 V is once around. |
 | **POS** | Polyphonic, the sixteen positions as -5 to 5 V, for driving something else from the same movement. |
 
+## Filterdirk Mod
+
+Sixteen modulators. Each one is an LFO or an attack/decay envelope, with two knobs, its own input and its own output. Next to a Filterdirk core, channel 1 moves the level of band 1 and channel 16 that of band 16, without cables. Without a core it is sixteen LFOs and envelopes for anything else in your rack: nothing about it needs Filterdirk.
+
+Untouched, it plays sixteen 1 Hz LFOs that form one wave across the channels.
+
+| Per channel | |
+|---|---|
+| **Screen** | The outline of what the channel plays, filled as far as its level is right now. |
+| **Button** | Lit: envelope. Dark: LFO. |
+| **First knob** | LFO: rate, 0.03 to 32 Hz, 1 Hz in the middle. Envelope: attack, 1 ms to 10 s. |
+| **Second knob** | LFO: shape, gliding from sine through triangle, saw and square to random. Envelope: decay, 5 ms to 20 s. |
+| **FM** | The channel before it moves this channel's speed, up to three octaves each way. Channel 1 follows channel 16. |
+| **Jack** | Envelope: its trigger. LFO: its pitch, 1 V per octave. |
+| **Output** | The channel, 0 to 10 V. |
+
+| For all channels | |
+|---|---|
+| **RATE** | Speeds everything up or down, three octaves each way: LFOs run faster, envelopes get shorter. |
+| **FM DEPTH** | How far FM reaches. |
+| **CHAIN** | **OFF**: every channel runs by itself. **LOOP**: the channels play one after another, each for one cycle of its LFO or one run of its envelope, and start again after the last. **ONCE**: the same, but it stops after channel 16 until a reset. While a chain plays, the other channels wait at zero. |
+| **DEPTH** | How deep the channels reach into the bands of Filterdirk. At zero the bands are left alone; the outputs keep working. |
+| **CLOCK** | Starts every envelope that has no trigger of its own. Without a cable, the core's clock does that: its CLK input, or one pulse per LFO cycle of the core. |
+| **RESET** | LFOs back in step, as one wave; a chain back to channel 1. |
+| **ALL** | Polyphonic, the sixteen channels as 0 to 10 V. Into PAN CV of Filterdirk Pan it makes the bands move in stereo instead of in level. |
+
 ## How to read the panels
 
 The same on every dirk.works module:
@@ -134,7 +160,7 @@ One exception: on the core's display and morph pad the four shapes are amber, re
 
 ## Placing satellites
 
-All four modules are 34 HP wide, so they line up when stacked.
+All five modules are 34 HP wide, so they line up when stacked.
 
 A satellite works for a core when it stands
 

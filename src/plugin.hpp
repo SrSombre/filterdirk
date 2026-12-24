@@ -12,3 +12,4 @@ extern Model* modelFilterdirk;
 extern Model* modelFilterdirkBands;
 extern Model* modelFilterdirkSeq;
 extern Model* modelFilterdirkPan;
+extern Model* modelFilterdirkMod;

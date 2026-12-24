@@ -3,7 +3,7 @@
 Written by `python3 test/verify.py`. Every row is measured; none is judged by ear.
 Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceiling of the output stage.
 
-**77 checks, 0 failed.**
+**108 checks, 0 failed.**
 
 ## Unit tests
 
@@ -73,7 +73,32 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | a rotate value that is not a number is ignored | pass |
 | control moves only the bands with an amount set | pass |
 | scatter at full width uses the whole field and never leaves it | pass |
-| 0.96% of one core at 48 kHz on this machine | pass |
+| an LFO runs from 0.031 to 32 Hz, 1 Hz in the middle | pass |
+| attack runs from 1 ms to 10 s, decay from 5 ms to 20 s | pass |
+| every LFO uses the whole range, 0 to 1 | pass |
+| the default rate is 1 Hz: 4 cycles in 4 s | pass |
+| after a reset the LFOs form one wave: channel 9 stays half a cycle from channel 1 (sum 1.0000 to 1.0000) | pass |
+| the rate knob fully up is 32 Hz: 64 cycles in 2 s | pass |
+| one octave of speed doubles a channel: 4 cycles in 2 s at 1 Hz | pass |
+| a sine starts at the bottom and tops half way | pass |
+| the shape knob glides from sine through triangle and saw to square | pass |
+| the random shape uses the range and stays inside it: 0.00 to 1.00 | pass |
+| the random shape glides, it never jumps: largest step 0.0003 | pass |
+| random channels are unrelated to each other: mean difference 0.27 | pass |
+| an envelope rests at zero until it is triggered | pass |
+| a 10 ms attack tops at 9.98 ms, a 500 ms decay is over at 510.0 ms | pass |
+| the decay is a curve, not a line: 0.076 half way | pass |
+| a trigger during the decay rises from where the envelope is: 0.40, then 0.41 | pass |
+| a trigger does nothing to an LFO | pass |
+| in a chain one channel plays at a time: at most 1 open | pass |
+| a chain plays channel 1 to 16 in order and starts again: 32 steps in 4 s | pass |
+| ONCE plays every channel, envelopes too, and stops with all at zero | pass |
+| a reset starts the chain again at channel 1 | pass |
+| full FM from a channel at zero slows the next three octaves: 4 cycles against 32 | pass |
+| FM DEPTH at zero leaves the speed alone: 8 cycles in 8 s | pass |
+| values that are not a number never leave a channel | pass |
+| sixteen channels with FM cost 0.61% of one core at 48 kHz on this machine | pass |
+| 1.09% of one core at 48 kHz on this machine | pass |
 
 ## Link
 
@@ -86,23 +111,34 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| arrangement 'row': draw, morph pad, knobs, switch, faders, mute, steps, pan | all four linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px | pass |
-| arrangement 'stack': draw, morph pad, knobs, switch, faders, mute, steps, pan | all four linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px | pass |
-| arrangement 'mixed': draw, morph pad, knobs, switch, faders, mute, steps, pan | all four linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px | pass |
+| arrangement 'row': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators | all five linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px | pass |
+| arrangement 'stack': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators | all five linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px | pass |
+| arrangement 'mixed': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators | all five linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px | pass |
+
+## Mod
+
+| Check | Measured | Result |
+|---|---|---|
+| untouched, its sixteen LFOs lay one wave across the bands | band 1 x0.00, band 4 x0.31, band 9 x1.00 | pass |
+| standing apart, the same wave arrives through a cable from ALL into Bands | band 1 x0.00, band 4 x0.31, band 9 x1.00 | pass |
+| one Mod's output triggers another's envelope, and its single output drives the bands | every band x0.090, 0.09 expected 15/16 s into a 2 s decay | pass |
+| CHAIN on ONCE plays the channels one after another and leaves every band closed | bands 1, 2, 4 and 9 x0, output -120 dB | pass |
 
 ## Pan
 
 | Check | Measured | Result |
 |---|---|---|
-| all bands hard left: the right channel is silent | peak 1.75, L -5 dB, R -120 dB | pass |
-| Pan bypassed: the core's own stereo spread is back | peak 1.46, L -8 dB, R -8 dB | pass |
+| all bands hard left: the right channel is silent | peak 1.73, L -5 dB, R -120 dB, loudest second -5 dB | pass |
+| Pan bypassed: the core's own stereo spread is back | peak 1.59, L -8 dB, R -8 dB, loudest second -8 dB | pass |
 
 ## Example patches
 
 | Check | Measured | Result |
 |---|---|---|
-| 01 Fifths arpeggio | linked, panned, the sequencer opens and closes band 5, peak 1.35, L -9 dB, R -9 dB | pass |
-| 02 Resonator rain | linked, panned, peak 1.75, L -23 dB, R -26 dB | pass |
-| 03 Scanner drone | the core alone, peak 0.61, L -12 dB, R -12 dB | pass |
-| 04 Rhythm vocoder | both towers linked; bursts peak 1.21, L -35 dB, R -42 dB; vocoded chord peak 1.69, L -28 dB, R -34 dB | pass |
-| 05 Saw through the bank | an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, peak 1.23, L -4 dB, R -12 dB | pass |
+| 01 Fifths arpeggio | linked, panned, the sequencer opens and closes band 5, peak 1.35, L -9 dB, R -9 dB, loudest second -8 dB | pass |
+| 02 Resonator rain | linked, panned, peak 1.59, L -30 dB, R -25 dB, loudest second -13 dB | pass |
+| 03 Scanner drone | the core alone, peak 0.61, L -12 dB, R -12 dB, loudest second -12 dB | pass |
+| 04 Rhythm vocoder | both towers linked; bursts peak 1.40, L -36 dB, R -43 dB, loudest second -16 dB; vocoded chord peak 1.79, L -29 dB, R -35 dB, loudest second -10 dB | pass |
+| 05 Saw through the bank | an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, peak 1.23, L -4 dB, R -12 dB, loudest second -4 dB | pass |
+| 06 Wave through the chord | Mod and Pan linked, peak 1.35, L -9 dB, R -10 dB, loudest second -8 dB | pass |
+| 07 Sixteen envelopes | Mod linked, envelopes fired by the core, peak 1.47, L -13 dB, R -12 dB, loudest second -11 dB | pass |

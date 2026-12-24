@@ -73,8 +73,12 @@ def read_log(user):
         match = SELFTEST_LINE.search(line)
         if match:
             now = dict(zip(FACT_NAMES, (float(x) for x in match.groups()[1:])))
+            now["loudest_db"] = max(now["left_db"], now["right_db"])
             before = cores.get(int(match.group(1)))
             if before:
+                # Levels are of the last second; a patch that plays in bursts is
+                # judged by its loudest second.
+                now["loudest_db"] = max(now["loudest_db"], before["loudest_db"])
                 # A core reports once a second. The envelope range and the peak are
                 # kept over the whole run: a slow sequence may skip a band for a second.
                 now["envelope5_min"] = min(now["envelope5_min"], before["envelope5_min"])
@@ -103,11 +107,19 @@ def run_patch(name, seconds=7, with_panels=True):
             subprocess.run(["pkill", "-f", "Rack -u " + user])
             time.sleep(1)
         else:
-            # Headless Rack runs until it reads a line from standard input.
-            rack = subprocess.Popen([os.path.join(RACK_APP, "Contents/MacOS/Rack"), "-u", user, "-h"],
-                                    stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(seconds)
-            rack.communicate(b"\n", timeout=20)
+            # Headless Rack runs until it reads a line from standard input. Now and
+            # then macOS keeps it waiting for the MIDI server before it has started;
+            # that run is stopped and tried once more.
+            for attempt in range(2):
+                rack = subprocess.Popen([os.path.join(RACK_APP, "Contents/MacOS/Rack"), "-u", user, "-h"],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(seconds)
+                try:
+                    rack.communicate(b"\n", timeout=20)
+                    break
+                except subprocess.TimeoutExpired:
+                    rack.kill()
+                    rack.wait()
         return read_log(user)
     finally:
         shutil.rmtree(user, ignore_errors=True)
@@ -126,7 +138,7 @@ def run_panel_test(layout):
 
 
 def facts(core):
-    return "peak %.2f, L %.0f dB, R %.0f dB" % (core["peak"], core["left_db"], core["right_db"])
+    return "peak %.2f, L %.0f dB, R %.0f dB, loudest second %.0f dB" % (core["peak"], core["left_db"], core["right_db"], core["loudest_db"])
 
 
 def check_engine():
@@ -156,16 +168,20 @@ def check_link():
 
 def check_panels():
     print("3. Panels, played with the mouse")
-    expected = ("bands linked, seq linked, pan linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50", "carrier 1", "after two clicks: 2")
+    expected = ("bands linked, seq linked, pan linked, mod linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50", "carrier 1", "after two clicks: 2",
+                "channel 3 mode 1 ", "FM 5 = 1 ", "chain 1 ")
     for layout in ("row", "stack", "mixed"):
         _, panel, problems = run_panel_test(layout)
         text = "\n".join(panel)
         fader = re.search(r"fader 3 0.71 > ([\d.]+)", text)
         pan = re.search(r"band 1 knob -0.50 > (-?[\d.]+)", text)
-        ok = all(e in text for e in expected) and fader and float(fader.group(1)) < 0.5 and pan and float(pan.group(1)) > -0.2
+        knob = re.search(r"its knob 0.50 > ([\d.]+)", text)
+        ok = all(e in text for e in expected) and fader and float(fader.group(1)) < 0.5 and pan and float(pan.group(1)) > -0.2 \
+            and knob and float(knob.group(1)) > 0.55
         missing = [e for e in expected if e not in text]
-        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan" % layout,
-               "all four linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px" % (fader.group(1) if fader else "?", pan.group(1) if pan else "?")
+        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators" % layout,
+               "all five linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px; Mod knob 0.50 to %s over 60 px" % (
+                   fader.group(1) if fader else "?", pan.group(1) if pan else "?", knob.group(1) if knob else "?")
                if not missing else "missing: " + "; ".join(missing), ok and not problems)
 
 
@@ -180,8 +196,35 @@ def check_two_cores():
                a["gain1"], a["gain2"], b["gain1"], b["gain2"]) if a and b else "no data", ok and not problems)
 
 
+def check_mod():
+    print("5. Mod")
+    cores, _, problems = run_patch("mod_wave")
+    c = cores.get(1)
+    # Reports come a second apart and the LFOs run at 1 Hz, so every report sees
+    # the same moment of the wave: channel 1 at the bottom, 4 at 31%, 9 at the top.
+    ok = c and c["linked"] == 1 and c["gain1"] < 0.05 and abs(c["gain4"] - 0.31) < 0.06 and c["gain9"] > 0.95
+    record("Mod", "untouched, its sixteen LFOs lay one wave across the bands",
+           "band 1 x%.2f, band 4 x%.2f, band 9 x%.2f" % (c["gain1"], c["gain4"], c["gain9"]) if c else "no data", ok and not problems)
+    cores, _, problems = run_patch("mod_all_cable")
+    c = cores.get(1)
+    ok = c and c["linked"] == 1 and c["gain1"] < 0.05 and abs(c["gain4"] - 0.31) < 0.06 and c["gain9"] > 0.95
+    record("Mod", "standing apart, the same wave arrives through a cable from ALL into Bands",
+           "band 1 x%.2f, band 4 x%.2f, band 9 x%.2f" % (c["gain1"], c["gain4"], c["gain9"]) if c else "no data", ok and not problems)
+    cores, _, problems = run_patch("mod_trigger_cable")
+    c = cores.get(1)
+    # A report comes 15/16 s after each trigger: a 2 s decay stands at 9% there.
+    ok = c and all(abs(c[g] - 0.09) < 0.03 for g in ("gain1", "gain2", "gain4", "gain9"))
+    record("Mod", "one Mod's output triggers another's envelope, and its single output drives the bands",
+           "every band x%.3f, 0.09 expected 15/16 s into a 2 s decay" % c["gain1"] if c else "no data", ok and not problems)
+    cores, _, problems = run_patch("mod_once")
+    c = cores.get(1)
+    ok = c and c["linked"] == 1 and c["gain1"] == 0 and c["gain2"] == 0 and c["gain4"] == 0 and c["gain9"] == 0 and c["left_db"] < -80
+    record("Mod", "CHAIN on ONCE plays the channels one after another and leaves every band closed",
+           "bands 1, 2, 4 and 9 x%.0f, output %.0f dB" % (c["gain1"], c["left_db"]) if c else "no data", ok and not problems)
+
+
 def check_patches():
-    print("5. Pan and the example patches, in a running Rack")
+    print("6. Pan and the example patches, in a running Rack")
     cores, _, problems = run_patch("pan_hard_left")
     c = cores.get(1)
     record("Pan", "all bands hard left: the right channel is silent", facts(c) if c else "no data",
@@ -199,7 +242,7 @@ def check_patches():
             ok, measured = False, "a core reported nothing"
         record("Example patches", name, measured + ("; " + problems[0] if problems else ""), ok and not problems)
 
-    audible = lambda c: 0.05 < c["peak"] < 1.9 and max(c["left_db"], c["right_db"]) > -30
+    audible = lambda c: 0.05 < c["peak"] < 1.9 and c["loudest_db"] > -30
     example("01 Fifths arpeggio",
             lambda c: c[1]["linked"] and c[1]["pan"] and c[1]["envelope5_min"] < 0.2 and c[1]["envelope5_max"] > 0.8 and audible(c[1]),
             lambda c: "linked, panned, the sequencer opens and closes band 5, " + facts(c[1]))
@@ -210,6 +253,8 @@ def check_patches():
     example("05 Saw through the bank",
             lambda c: c[1]["linked"] and c[1]["pan"] and c[1]["envelope5_min"] < 0.2 and c[1]["envelope5_max"] > 0.8 and audible(c[1]),
             lambda c: "an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, " + facts(c[1]))
+    example("06 Wave through the chord", lambda c: c[1]["linked"] and c[1]["pan"] and audible(c[1]), lambda c: "Mod and Pan linked, " + facts(c[1]))
+    example("07 Sixteen envelopes", lambda c: c[1]["linked"] and audible(c[1]), lambda c: "Mod linked, envelopes fired by the core, " + facts(c[1]))
 
 
 def write_report():
@@ -254,6 +299,7 @@ def main():
         check_link()
         check_panels()
         check_two_cores()
+        check_mod()
         check_patches()
     finally:
         # Never leave a self-test binary behind for `make dist` to package.

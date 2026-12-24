@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0
+
+- **Filterdirk Mod**: sixteen modulators, each an LFO or an attack/decay envelope with its own input and output. CHAIN plays them one after another, FM lets each channel move the speed of the next. Next to a core every channel moves one band; on its own it is sixteen LFOs and envelopes for anything.
+- Two more example patches, for Mod.
+
 ## 2.0.0
 
 First public release.
