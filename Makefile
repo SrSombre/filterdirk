@@ -32,7 +32,7 @@ FLAGS += -DFD_SELFTEST
 endif
 
 DISTRIBUTABLES += res presets patches
-DISTRIBUTABLES += $(wildcard LICENSE*)
+DISTRIBUTABLES += LICENSE LICENSING.md
 
 include $(RACK_DIR)/plugin.mk
 

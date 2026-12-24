@@ -6,7 +6,7 @@ Filterdirk is free to use, for any music, commercial or not, and it will stay fr
 
 Copyright (c) 2026 Dirk Scholten.
 
-The source code in this repository is licensed under the GNU General Public License, version 3 or (at your option) any later version. The full text is in [LICENSE-GPLv3.txt](LICENSE-GPLv3.txt). In short: you may use, study, change and share the code, and anything you distribute that is built on it has to be shared under the same terms, with its source.
+The source code in this repository is licensed under the GNU General Public License, version 3 or (at your option) any later version. The full text is in [LICENSE](LICENSE). In short: you may use, study, change and share the code, and anything you distribute that is built on it has to be shared under the same terms, with its source.
 
 ## Panel design and names
 
