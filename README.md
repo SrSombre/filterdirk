@@ -123,4 +123,4 @@ To add a satellite, start at the comment at the top of [`src/Satellite.hpp`](src
 
 Free to use, for any music. The source code is GPL-3.0-or-later. The panel design is CC BY-NC-ND 4.0, and a changed version of the plugin needs its own name and look. The bundled typefaces are under the SIL Open Font License. Details in [LICENSE.md](LICENSE.md).
 
-Made by Dirk Scholten. Changes per release are in the [changelog](CHANGELOG.md).
+Made by Dirk Scholten, who plays it live as half of [Nachtvorst](https://www.instagram.com/nachtvorstmusic/). Changes per release are in the [changelog](CHANGELOG.md).
