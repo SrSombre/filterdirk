@@ -28,7 +28,7 @@ Every control is described in the [manual](MANUAL.md). The same manual, with sou
 7. Add **Seq**, click a few step buttons, set CARRIER to OSC: the bands play an arpeggio over fifths and octaves.
 8. Add **Pan** and turn SCATTER up: every band starts to drift on its own.
 
-Or open one of the [example patches](patches/). They use only Filterdirk and Rack's Audio module.
+Or open one of the [example patches](patches/). The first four use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
 
 | Patch | What you hear |
 |---|---|
@@ -36,6 +36,7 @@ Or open one of the [example patches](patches/). They use only Filterdirk and Rac
 | 02 Resonator rain | Noise through ringing bands, plucked at random: tuned drops. |
 | 03 Scanner drone | The core alone: a narrow window sweeping slowly through the chord. |
 | 04 Rhythm vocoder | Two towers: one makes noise bursts, the other lets them open and close a chord. |
+| 05 Saw through the bank | A sound from outside: a low saw goes in, Seq plucks its harmonics, Pan spreads them. |
 
 ## Reading a panel
 
@@ -50,7 +51,7 @@ On the core's display and pad the four shapes also borrow red, violet and white,
 
 ## Measured, not only listened to
 
-Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 76 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
+Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 77 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
 
 | | |
 |---|---|

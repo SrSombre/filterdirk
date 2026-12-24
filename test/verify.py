@@ -26,6 +26,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RACK_APP = os.environ.get("RACK_APP", "/Applications/VCV Rack 2 Free.app")
 PLUGIN_FOLDER = "plugins-mac-arm64" if platform.machine() == "arm64" else "plugins-mac-x64"
+INSTALLED_PLUGINS = os.path.expanduser(os.path.join("~/Library/Application Support/Rack2", PLUGIN_FOLDER))
 SELFTEST_LINE = re.compile(
     r"FD_SELFTEST core (\d+) linked=(\d) g0=([\d.]+) g1=([\d.]+) g3=([\d.]+) g4=\[([\d.]+)\.\.([\d.]+)\] "
     r"g8=([\d.]+) peak=([\d.]+) rmsL=(-?[\d.]+) rmsR=(-?[\d.]+) pan=(\d)")
@@ -52,6 +53,10 @@ def rack_user_folder(patch_path):
     for item in ("plugin.dylib", "plugin.json", "res", "presets"):
         source = os.path.join(ROOT, item)
         (shutil.copytree if os.path.isdir(source) else shutil.copy)(source, os.path.join(plugin, item))
+    # One example patch takes its sound from VCV's Fundamental; borrow the installed copy.
+    fundamental = os.path.join(INSTALLED_PLUGINS, "Fundamental")
+    if '"Fundamental"' in open(patch_path).read() and os.path.isdir(fundamental):
+        shutil.copytree(fundamental, os.path.join(user, PLUGIN_FOLDER, "Fundamental"))
     shutil.copy(patch_path, os.path.join(user, "autosave", "patch.json"))
     with open(os.path.join(user, "settings.json"), "w") as f:
         json.dump({"showTipsOnLaunch": False, "autoCheckUpdates": False, "windowSize": [1200.0, 800.0]}, f)
@@ -202,6 +207,9 @@ def check_patches():
     example("03 Scanner drone", lambda c: not c[1]["linked"] and audible(c[1]), lambda c: "the core alone, " + facts(c[1]))
     example("04 Rhythm vocoder", lambda c: c[1]["linked"] and c[11]["linked"] and c[1]["peak"] > 0.05 and audible(c[11]),
             lambda c: "both towers linked; bursts " + facts(c[1]) + "; vocoded chord " + facts(c[11]))
+    example("05 Saw through the bank",
+            lambda c: c[1]["linked"] and c[1]["pan"] and c[1]["envelope5_min"] < 0.2 and c[1]["envelope5_max"] > 0.8 and audible(c[1]),
+            lambda c: "an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, " + facts(c[1]))
 
 
 def write_report():

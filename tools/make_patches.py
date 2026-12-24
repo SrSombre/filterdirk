@@ -3,7 +3,9 @@
 the patches the tests use (build/testpatches/).
 
 The examples use only Filterdirk modules and Rack's own Audio module, so they
-open on any installation. Every one is measured by test/verify.py.
+open on any installation. The one exception is the last, which feeds the bank
+an oscillator from VCV's free Fundamental plugin. Every one is measured by
+test/verify.py.
 Controls are named, not numbered: module_ids.py reads the numbers from src/.
 
     python3 tools/make_patches.py
@@ -18,6 +20,7 @@ PANEL_HP = 34
 EXTERNAL, NOISE, OSCILLATORS = 0, 1, 2                           # the core's CARRIER switch
 OPEN, PLAY, REST = 0, 1, 2                                       # a step button in Seq
 FORWARD, REVERSE, PENDULUM, RANDOM, ALL = 0, 1, 2, 3, 4          # Seq's DIRECTION
+VCO_FREQ_PARAM, SAW_OUTPUT = 2, 2                                # Fundamental's VCO
 UNITY = 0.70710678                                               # a Bands fader at 0 dB
 
 
@@ -43,6 +46,12 @@ def module(module_id, model, column, row, prm=None, data=None, bypass=False):
 
 def audio(module_id, column, row):
     return {"id": module_id, "plugin": "Core", "model": "AudioInterface2", "params": [], "pos": [column * PANEL_HP, row]}
+
+
+def saw_oscillator(module_id, column, row, semitones):
+    """Fundamental's VCO, tuned in semitones from C4. Its SAW output is SAW_OUTPUT."""
+    return {"id": module_id, "plugin": "Fundamental", "model": "VCO", "params": [{"id": VCO_FREQ_PARAM, "value": float(semitones)}],
+            "pos": [column * PANEL_HP, row]}
 
 
 def cable(cable_id, from_module, output, to_module, to_input):
@@ -96,6 +105,18 @@ EXAMPLES = {
         module(12, "FilterdirkBands", 1, 1),
         audio(9, 2, 0)],
         [cable(1, 1, CORE.output["LEFT_OUTPUT"], 11, CORE.input["IN_INPUT"])] + to_audio(11, 9, 2)),
+
+    # The bank on a sound from outside: a low saw goes in, Seq plucks its
+    # harmonics, Pan spreads them. Swap the oscillator for anything you like.
+    "05 Saw through the bank": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=EXTERNAL, RESONANCE_PARAM=0.3, LFO_RATE_PARAM=2.6)),
+        module(2, "FilterdirkBands", 0, 1),
+        module(3, "FilterdirkSeq", 0, 2, params(SEQ, ATTACK_PARAM=0.05, DECAY_PARAM=0.55, DIRECTION_PARAM=PENDULUM),
+               {"modes": [OPEN, OPEN, PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, OPEN, OPEN, OPEN, OPEN]}),
+        module(4, "FilterdirkPan", 1, 1, params(PAN, SCATTER_PARAM=0.35, RATE_PARAM=-2.5)),
+        saw_oscillator(20, 1, 0, -24),
+        audio(9, 1.4, 0)],
+        [cable(1, 20, SAW_OUTPUT, 1, CORE.input["IN_INPUT"])] + to_audio(1, 9, 2)),
 }
 
 # What the link test sets, and test/verify.py expects to arrive at the core.

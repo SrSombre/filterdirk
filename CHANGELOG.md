@@ -9,4 +9,4 @@ First public release.
 - **Filterdirk Seq**: plucks the bands with sixteen envelopes. Five directions, length, clock divide, decay per band, poly trigger in, poly envelope out.
 - **Filterdirk Pan**: places each band in the stereo field. Width, rotate, drift, poly pan CV, poly position out.
 - Satellites link to the core without cables, beside it or stacked below it.
-- Seven factory presets for the core and four example patches.
+- Seven factory presets for the core and five example patches.

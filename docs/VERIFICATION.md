@@ -3,7 +3,7 @@
 Written by `python3 test/verify.py`. Every row is measured; none is judged by ear.
 Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceiling of the output stage.
 
-**76 checks, 0 failed.**
+**77 checks, 0 failed.**
 
 ## Unit tests
 
@@ -73,7 +73,7 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | a rotate value that is not a number is ignored | pass |
 | control moves only the bands with an amount set | pass |
 | scatter at full width uses the whole field and never leaves it | pass |
-| 0.98% of one core at 48 kHz on this machine | pass |
+| 0.96% of one core at 48 kHz on this machine | pass |
 
 ## Link
 
@@ -94,14 +94,15 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| all bands hard left: the right channel is silent | peak 1.82, L -5 dB, R -120 dB | pass |
-| Pan bypassed: the core's own stereo spread is back | peak 1.54, L -8 dB, R -8 dB | pass |
+| all bands hard left: the right channel is silent | peak 1.75, L -5 dB, R -120 dB | pass |
+| Pan bypassed: the core's own stereo spread is back | peak 1.46, L -8 dB, R -8 dB | pass |
 
 ## Example patches
 
 | Check | Measured | Result |
 |---|---|---|
 | 01 Fifths arpeggio | linked, panned, the sequencer opens and closes band 5, peak 1.35, L -9 dB, R -9 dB | pass |
-| 02 Resonator rain | linked, panned, peak 1.67, L -24 dB, R -24 dB | pass |
+| 02 Resonator rain | linked, panned, peak 1.75, L -23 dB, R -26 dB | pass |
 | 03 Scanner drone | the core alone, peak 0.61, L -12 dB, R -12 dB | pass |
-| 04 Rhythm vocoder | both towers linked; bursts peak 1.37, L -36 dB, R -43 dB; vocoded chord peak 1.68, L -29 dB, R -34 dB | pass |
+| 04 Rhythm vocoder | both towers linked; bursts peak 1.21, L -35 dB, R -42 dB; vocoded chord peak 1.69, L -28 dB, R -34 dB | pass |
+| 05 Saw through the bank | an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, peak 1.23, L -4 dB, R -12 dB | pass |
