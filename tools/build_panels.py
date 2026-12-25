@@ -122,8 +122,17 @@ def mod():
             + output_plate(151, master_y - 8.6, 17, 14.8))             # all channels
 
 
+def io():
+    send_y, master_y = 56, 93             # as in src/FilterdirkIO.cpp
+    return (band_columns(66) + rule(81)
+            + output_plate(1.2, send_y - 9, PANEL_WIDTH - 2.4, 14.2)   # sixteen sends
+            + output_plate(1.2, 110, PANEL_WIDTH - 2.4, 14.2)          # sixteen gates
+            + output_plate(131, master_y - 8.6, 37.5, 14.8))           # all sends, all gates
+
+
 def main():
-    panels = {"Filterdirk": core(), "FilterdirkBands": bands(), "FilterdirkSeq": seq(), "FilterdirkPan": pan(), "FilterdirkMod": mod()}
+    panels = {"Filterdirk": core(), "FilterdirkBands": bands(), "FilterdirkSeq": seq(), "FilterdirkPan": pan(), "FilterdirkMod": mod(),
+              "FilterdirkIO": io()}
     for name, shapes in panels.items():
         (RES / (name + ".svg")).write_text(panel(shapes))
     print("wrote %d panels" % len(panels))

@@ -1,6 +1,7 @@
 // Offline unit tests for everything under src/dsp. Build and run with `make test`.
 // They measure rather than listen, need no Rack, and print the measured value
 // next to every check so a failure says how far off it is.
+#include "../src/dsp/BandGates.hpp"
 #include "../src/dsp/BandModulator.hpp"
 #include "../src/dsp/BandSequencer.hpp"
 #include "../src/dsp/FilterBankEngine.hpp"
@@ -826,6 +827,16 @@ void testModulator() {
     section("Mod: sixteen LFOs and envelopes");
     check(std::fabs(modLfoHertz(0.f) - 1.f / 32.f) < 1e-5f && std::fabs(modLfoHertz(0.5f) - 1.f) < 1e-5f && std::fabs(modLfoHertz(1.f) - 32.f) < 1e-3f,
           "an LFO runs from %.3f to %.0f Hz, 1 Hz in the middle", modLfoHertz(0.f), modLfoHertz(1.f));
+    float typedBack = 0.f;
+    for (float knob = 0.f; knob <= 1.f; knob += 0.125f) {
+        typedBack = std::max(typedBack, std::fabs(modLfoKnob(modLfoHertz(knob)) - knob));
+        typedBack = std::max(typedBack, std::fabs(modAttackKnob(modAttackSeconds(knob)) - knob));
+        typedBack = std::max(typedBack, std::fabs(modDecayKnob(modDecaySeconds(knob)) - knob));
+    }
+    check(typedBack < 1e-4f && std::fabs(modLfoHertz(modLfoKnob(5.f)) - 5.f) < 1e-3f && modLfoKnob(0.f) == 0.f
+              && modLfoKnob(NAN) == 0.f && modAttackKnob(-1.f) == 0.f && modDecayKnob(1e9f) == 1.f,
+          "a typed rate or time lands on the knob position that shows it again (off by %.1e at most), nonsense stays in range",
+          typedBack);
     check(std::fabs(modAttackSeconds(0.f) - 0.001f) < 1e-6f && std::fabs(modAttackSeconds(1.f) - 10.f) < 1e-3f &&
               std::fabs(modDecaySeconds(0.f) - 0.005f) < 1e-6f && std::fabs(modDecaySeconds(1.f) - 20.f) < 1e-3f,
           "attack runs from 1 ms to 10 s, decay from 5 ms to 20 s");
@@ -959,6 +970,12 @@ void testModulator() {
     chain.reset();
     runModulator(chain, settings, 0.01f, [&](int) {});
     check(chain.chainPosition() == 0, "a reset starts the chain again at channel 1");
+    settings.chain = ChainMode::Loop;
+    settings.channel[0].mode = ModMode::Envelope;   // the channel that is playing, switched while it plays
+    settings.channel[0].first = settings.channel[0].second = 0.f;
+    runModulator(chain, settings, 0.2f, [&](int) {});
+    check(chain.chainPosition() > 0, "the playing channel switched to an envelope plays it and the chain moves on (now at channel %d)",
+          chain.chainPosition() + 1);
 
     // FM: channel 2 follows channel 1, an envelope at rest, so it runs three octaves slower.
     BandModulator fm;
@@ -1006,6 +1023,176 @@ void testModulator() {
     check(took / 10. < 0.02, "sixteen channels with FM cost %.2f%% of one core at 48 kHz on this machine", 100. * took / 10.);
 }
 
+
+// ── sends, returns, gates ─────────────────────────────────────────────────────
+void testSendsAndReturns() {
+    section("A send and a return per band");
+    const int total = 48000, settle = 4800;
+
+    // Every band goes out and comes straight back, one sample later: the mix is
+    // the same mix, one sample later.
+    Engine reference, looped;
+    Xorshift32 r1, r2;
+    float before = 0.f, largest = 0.f;
+    for (int b = 0; b < NUM_BANDS; b++) looped.params.bandReturnMix[b] = 1.f;
+    for (int i = 0; i < total; i++) {
+        reference.process(r1.bipolar() * 0.2f, 0.f);
+        for (int b = 0; b < NUM_BANDS; b++) looped.params.bandReturn[b] = looped.bandOutput[b];
+        looped.process(r2.bipolar() * 0.2f, 0.f);
+        if (i > settle) largest = std::fmax(largest, std::fabs(looped.outLeft - before));
+        before = reference.outLeft;
+    }
+    check(largest < 1e-6f, "every band sent out and brought straight back: the same mix one sample later (largest difference %.1g)", largest);
+
+    // In a rack a band that makes the trip arrives a few samples after the
+    // bands that stayed. How much does that cost the flat sum?
+    auto levelWithLateBands = [&](int samplesLate, bool onlyOdd) {
+        Engine e;
+        Xorshift32 random;
+        std::vector<float> line((size_t)NUM_BANDS * 8, 0.f);
+        double power = 0.;
+        for (int i = 0; i < total; i++) {
+            for (int b = 0; b < NUM_BANDS; b++) {
+                bool late = samplesLate > 0 && (!onlyOdd || b % 2 == 0);
+                e.params.bandReturnMix[b] = late ? 1.f : 0.f;
+                e.params.bandReturn[b] = line[(size_t)b * 8 + (size_t)((i + 8 - samplesLate) % 8)];
+                line[(size_t)b * 8 + (size_t)(i % 8)] = e.bandOutput[b];
+            }
+            e.process(random.bipolar() * 0.2f, 0.f);
+            if (i > settle) power += (double)e.outLeft * e.outLeft + (double)e.outRight * e.outRight;
+        }
+        return decibels(std::sqrt(power / (2. * (total - settle))));
+    };
+    float direct = levelWithLateBands(0, false), allLate = levelWithLateBands(3, false), halfLate = levelWithLateBands(3, true);
+    float oneLate = levelWithLateBands(1, true);
+    check(std::fabs(allLate - direct) < 0.05f && std::fabs(oneLate - direct) < 1.f && std::fabs(halfLate - direct) < 2.5f,
+          "white noise, all sixteen bands back 3 samples late: %+.2f dB; only every other band, 1 sample late: %+.2f dB, 3 samples: %+.2f dB",
+          allLate - direct, oneLate - direct, halfLate - direct);
+
+    Engine cut;
+    Xorshift32 r3;
+    for (int i = 0; i < settle; i++) cut.process(r3.bipolar() * 0.2f, 0.f);
+    for (int b = 0; b < NUM_BANDS; b++) cut.params.bandMix[b] = 0.f;
+    cut.process(r3.bipolar() * 0.2f, 0.f);
+    bool glides = cut.outLeft != 0.f;
+    double out = 0., send = 0.;
+    for (int i = 0; i < total; i++) {
+        cut.process(r3.bipolar() * 0.2f, 0.f);
+        if (i < settle) continue;
+        out += (double)cut.outLeft * cut.outLeft;
+        send += (double)cut.bandOutput[8] * cut.bandOutput[8];
+    }
+    check(glides && decibels(std::sqrt(out / total)) < -100.f && decibels(std::sqrt(send / total)) > -40.f,
+          "all bands taken out of the mix: the output glides to silence (%.0f dB), band 9 still plays on its send (%.0f dB)",
+          decibels(std::sqrt(out / total)), decibels(std::sqrt(send / total)));
+
+    // A return takes the band's place, and its place in the stereo field.
+    auto withReturns = [&](float amount, bool placedLeft) {
+        Engine e;
+        e.params.hasBandPan = placedLeft;
+        for (int b = 0; b < NUM_BANDS; b++) {
+            e.params.bandReturnMix[b] = amount;
+            e.params.bandPan[b] = -1.f;
+        }
+        return run(e, 1.f, [&](int i) {
+            e.params.bandReturn[0] = 0.1f * std::sin(2.f * PI * 440.f * i / SAMPLE_RATE);
+            return 0.f;
+        });
+    };
+    Levels full = withReturns(1.f, false), half = withReturns(0.5f, false), left = withReturns(1.f, true);
+    check(std::fabs(full.leftDb() - half.leftDb() - 6.02f) < 0.1f, "RETURN at half: what came back is %.2f dB softer than at full",
+          full.leftDb() - half.leftDb());
+    check(left.rightDb() < left.leftDb() - 60.f, "a return sits where its band sits: band hard left, right channel %.0f dB down",
+          left.leftDb() - left.rightDb());
+
+    Engine silent;
+    Xorshift32 r4;
+    for (int b = 0; b < NUM_BANDS; b++) silent.params.bandReturnMix[b] = 1.f;
+    Levels replaced = run(silent, 1.f, [&](int) { return r4.bipolar() * 0.2f; });
+    check(replaced.peak == 0.f, "silence returned for every band: silence out, the bands themselves are replaced");
+
+    Engine broken;
+    bool finite = true;
+    for (int b = 0; b < NUM_BANDS; b++) {
+        broken.params.bandReturnMix[b] = b % 2 ? NAN : 1.f;
+        broken.params.bandReturn[b] = b % 3 ? NAN : INFINITY;
+        broken.params.bandMix[b] = b % 4 ? 1.f : NAN;
+    }
+    for (int i = 0; i < 4800; i++) {
+        broken.process(0.1f, 0.f);
+        finite = finite && std::isfinite(broken.outLeft) && std::isfinite(broken.outRight);
+    }
+    check(finite, "a return or a mix that is not a number never reaches the output");
+}
+
+void testGates() {
+    section("Gates: which bands are loud");
+    check(std::fabs(gateThresholdDb(0.f) + 40.f) < 0.01f && std::fabs(gateThresholdDb(1.f) - 12.f) < 0.01f &&
+              std::fabs(20.f * std::log10(gateThresholdLevel(0.5f)) + 14.f) < 0.01f,
+          "the threshold knob runs from %.0f to %+.0f dB, %.0f dB in the middle", gateThresholdDb(0.f), gateThresholdDb(1.f),
+          gateThresholdDb(0.5f));
+
+    // Where do real levels sit? Pink noise at -17 dB, per band.
+    Engine noisy;
+    PinkNoise pink;
+    for (int i = 0; i < 96000; i++) noisy.process(pink.next(), 0.f);
+    Range levels;
+    for (int b = 0; b < NUM_BANDS; b++) levels.add(decibels(noisy.bandEnvelopeLevel(b)));
+    check(levels.low > -30.f && levels.high < 6.f, "pink noise at -17 dB reads %+.0f to %+.0f dB on the bands", levels.low, levels.high);
+
+    // A low note: half a second of 62 Hz at 2.5 V, faded in and out over 5 ms,
+    // with the threshold at +6 dB: 7 dB under where the note reads on its band.
+    Engine engine;
+    BandGates gates;
+    float threshold = std::pow(10.f, 6.f / 20.f);
+    const int fade = 240;
+    float level[NUM_BANDS];
+    int roseAt = -1, fellAt = -1, others = 0;
+    const int noteOff = 24000;
+    for (int i = 0; i < 96000; i++) {
+        float amplitude = i >= noteOff ? 0.f : 0.5f * std::fmin(1.f, std::fmin(i, noteOff - i) / (float)fade);
+        engine.process(amplitude * std::sin(2.f * PI * 61.74f * i / SAMPLE_RATE), 0.f);
+        for (int b = 0; b < NUM_BANDS; b++) level[b] = engine.bandEnvelopeLevel(b);
+        gates.process(level, threshold, GateMode::Gate, 1.f / SAMPLE_RATE);
+        if (gates.high[0] && roseAt < 0) roseAt = i;
+        if (!gates.high[0] && roseAt >= 0 && fellAt < 0) fellAt = i;
+        for (int b = 1; b < NUM_BANDS; b++) others += gates.high[b];
+    }
+    check(roseAt >= 0 && roseAt < 2400 && fellAt > noteOff && fellAt < noteOff + 24000 && others == 0,
+          "a 62 Hz note: gate 1 is high %.0f ms after it starts and low %.0f ms after it stops, the other fifteen stay low",
+          roseAt / SAMPLE_RATE * 1000.f, (fellAt - noteOff) / SAMPLE_RATE * 1000.f);
+
+    // A level that hovers around the threshold: 3 dB up and down, ten times.
+    BandGates hovering, pulsing;
+    int rises = 0, pulseSamples = 0, pulses = 0;
+    bool was = false, wasPulse = false;
+    for (int i = 0; i < 48000; i++) {
+        float wobble = std::pow(10.f, 3.f / 20.f * std::sin(2.f * PI * 10.f * i / SAMPLE_RATE));
+        for (int b = 0; b < NUM_BANDS; b++) level[b] = (i < 24000 ? 1.f : 0.1f) * wobble;
+        hovering.process(level, 1.f, GateMode::Gate, 1.f / SAMPLE_RATE);
+        if (hovering.high[5] && !was) rises++;
+        was = hovering.high[5];
+        // The same level, twice as loud at the start of each half second, as triggers.
+        level[5] = (i % 24000) < 12000 ? 2.f : 0.1f;
+        pulsing.process(level, 1.f, GateMode::Trigger, 1.f / SAMPLE_RATE);
+        pulseSamples += pulsing.high[5];
+        if (pulsing.high[5] && !wasPulse) pulses++;
+        wasPulse = pulsing.high[5];
+    }
+    check(rises == 1, "a level wobbling 3 dB around the threshold opens the gate once, not ten times (%d)", rises);
+    check(pulses == 2 && pulseSamples == 2 * 48, "as triggers: one pulse of 1 ms each time the band gets loud (%d pulses, %.2f ms each)", pulses,
+          pulses ? pulseSamples / (float)pulses / SAMPLE_RATE * 1000.f : 0.f);
+
+    BandGates broken;
+    for (int b = 0; b < NUM_BANDS; b++) level[b] = NAN;
+    broken.process(level, 1.f, GateMode::Gate, 1.f / SAMPLE_RATE);
+    bool low = true;
+    for (int b = 0; b < NUM_BANDS; b++) low = low && !broken.high[b];
+    broken.process(level, NAN, GateMode::Trigger, NAN);
+    for (int b = 0; b < NUM_BANDS; b++) low = low && !broken.high[b];
+    check(low, "a level or a threshold that is not a number leaves every gate low");
+}
+
 }   // namespace
 
 int main() {
@@ -1025,6 +1212,8 @@ int main() {
     testSequencer();
     testPanPattern();
     testModulator();
+    testSendsAndReturns();
+    testGates();
     testCost();
     std::printf(failures ? "\n%d check(s) FAILED\n" : "\nAll checks passed\n", failures);
     return failures ? 1 : 0;

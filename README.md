@@ -4,7 +4,7 @@
 
 Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that you sweep, draw, morph and freeze. Feed it a second sound and it is a vocoder. Give it nothing at all and it still makes music from its own oscillator bank. Around the core stand satellites of the same width that put every band under your hands.
 
-<img src="docs/images/tower.png" alt="The four modules stacked: Filterdirk, Bands, Seq and Pan" width="420">
+<img src="docs/images/tower.png" alt="The six modules stacked: Filterdirk, Bands, Seq, Pan, Mod and I/O" width="420">
 
 | Module | What it does |
 |---|---|
@@ -13,8 +13,9 @@ Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that
 | **Filterdirk Seq** | Plucks the bands with sixteen envelopes, from the core's clock, its own, or a trigger per band. |
 | **Filterdirk Pan** | Places each band in the stereo field: width, rotate, drift, CV per band. |
 | **Filterdirk Mod** | Sixteen LFOs or attack/decay envelopes, one per band, that can run as a chain and modulate each other. Works on its own too: sixteen inputs, sixteen outputs. |
+| **Filterdirk I/O** | Every band on its own jacks: sixteen sends, sixteen returns that take a band's place in the mix, and sixteen gates that go high while the input is loud in that band. |
 
-All five are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
+All six are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
 
 Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk). There you can also play the instrument in your browser, on music by [Nachtvorst](https://www.instagram.com/nachtvorstmusic/).
 
@@ -40,6 +41,7 @@ No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself.
 | 05 Saw through the bank | A sound from outside: a low saw goes in, Seq plucks its harmonics, Pan spreads them. |
 | 06 Wave through the chord | Mod as sixteen LFOs: a wave runs up through the oscillator bank and never quite repeats. |
 | 07 Sixteen envelopes | Mod as sixteen envelopes, fired by the core's LFO, every band ringing longer than the one below. |
+| 08 Gated chord | I/O as a gate per band: noise bursts from one tower switch the notes of a chord in the other hard on and off. |
 
 ## Reading a panel
 
@@ -48,13 +50,13 @@ Colour means the same thing on every module:
 - **Amber** is sound and value: meters, the shape you draw, a step that plays.
 - **Violet** is control: CV inputs have a violet ring and a violet label.
 - **Red** is mute.
-- **White** is output: every output sits on a white plate, bottom right.
+- **White** is output: every output sits on a white plate.
 
 On the core's display and pad the four shapes also borrow red, violet and white, only to tell A, B, C and D apart.
 
 ## Measured, not only listened to
 
-Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 108 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
+Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 133 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
 
 | | |
 |---|---|
@@ -76,13 +78,14 @@ What is measured where:
 
 | Tool | Covers |
 |---|---|
-| `make test` | 90 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer, the pan logic and the modulators. Needs only a C++ compiler. |
-| `test/verify.py` | The unit checks plus the plugin inside a running Rack: the link between the modules, the panels played through Rack's own mouse-event path, two cores side by side, pan, and every example patch. macOS only. |
+| `make test` | 105 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer, the pan logic, the modulators, and the sends, returns and gates. Needs only a C++ compiler. |
+| `test/verify.py` | The unit checks plus the plugin inside a running Rack: the link between the modules, the panels played through Rack's own mouse-event path, two cores side by side, Mod and I/O linked and through cables, pan, and every example patch. macOS only. |
 
 ## Known limits
 
 - The output stage is a soft clipper without oversampling. At high DRIVE on bright material it aliases.
 - STEREO sends alternate bands left and right, so each channel on its own is a comb of bands. The flatness figure above is for the two channels summed.
+- A band returned through I/O arrives a few samples after the bands that stayed in the core, so next to its neighbours it adds up slightly differently (0.6 to 1.6 dB on white noise with every other band returned). Unavoidable with cables: Rack delays every cable by one sample.
 - A bypassed core silences its satellites. That is by design, and it is not among the measured checks.
 - Built and measured with Rack 2.6 on macOS (Apple silicon). The code uses nothing platform-specific and the CI builds it on Linux, but it has not been played on Windows or Linux yet.
 - FOLLOW on a signal's own spectrum is an expander, so its loudness depends on the material. The makeup gain was set on music, drums and speech at normal levels; very quiet or very dense material will come out quieter.
@@ -106,6 +109,7 @@ src/dsp/                  plain C++11, no Rack: this is the instrument
     BandSequencer.hpp         what Seq does
     PanPattern.hpp            what Pan does
     BandModulator.hpp         what Mod does
+    BandGates.hpp             the gates of I/O
 src/CoreLink.hpp          how core and satellites find and talk to each other
 src/Conventions.hpp       voltages, thresholds and the control rate, the same everywhere
 src/Satellite.hpp         base for every satellite, with "how to add one" at the top

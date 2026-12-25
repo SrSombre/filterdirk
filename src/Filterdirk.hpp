@@ -141,8 +141,8 @@ struct Filterdirk : Module {
         }
         std::string getUnit() override { return clocked() ? "" : " Hz"; }
         void setDisplayValueString(std::string text) override {
-            float hz = std::atof(text.c_str());
-            if (hz > 0.f) setValue(std::log2(hz));
+            float hz = 0.f;
+            if (fd::parseNumber(text, hz) && hz > 0.f) setValue(std::log2(hz));
         }
     };
 
@@ -236,6 +236,8 @@ struct Filterdirk : Module {
         Module::processBypass(args);
         bus.silence();
     }
+    // Back from bypass with a clean slate, not with the ringing of the sound from before.
+    void onUnBypass(const UnBypassEvent& e) override { engine.reset(); }
 
     json_t* dataToJson() override {
         json_t* root = json_object();
@@ -377,10 +379,15 @@ private:
     }
 
     // Multiplies in every satellite that works for this core. The first one that
-    // places the bands wins; a second pan satellite is ignored.
+    // places the bands wins; a second pan satellite is ignored. Returns for the
+    // same band from two satellites are added, and the wetter one decides how
+    // much of the band they replace.
     void collectSatellites() {
         fd::Params& p = engine.params;
-        for (int b = 0; b < fd::NUM_BANDS; b++) p.bandGain[b] = p.bandEnvelope[b] = 1.f;
+        for (int b = 0; b < fd::NUM_BANDS; b++) {
+            p.bandGain[b] = p.bandEnvelope[b] = p.bandMix[b] = 1.f;
+            p.bandReturnMix[b] = p.bandReturn[b] = 0.f;
+        }
         p.hasBandPan = false;
         int count = 0;
         const int64_t myId = id;
@@ -392,6 +399,12 @@ private:
                 p.bandGain[b] *= satellite.gain[b].load(std::memory_order_relaxed);
                 p.bandEnvelope[b] *= satellite.envelope[b].load(std::memory_order_relaxed);
                 if (takePan) p.bandPan[b] = satellite.pan[b].load(std::memory_order_relaxed);
+                p.bandMix[b] *= satellite.mix[b].load(std::memory_order_relaxed);
+                float returnMix = satellite.returnMix[b].load(std::memory_order_relaxed);
+                if (returnMix > 0.f) {
+                    p.bandReturn[b] += satellite.returnAudio[b].load(std::memory_order_relaxed);
+                    p.bandReturnMix[b] = std::max(p.bandReturnMix[b], returnMix);
+                }
             }
             p.hasBandPan = p.hasBandPan || takePan;
         });

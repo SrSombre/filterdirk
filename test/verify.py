@@ -5,9 +5,10 @@
   2. the link between core and satellites, in a Rack without panels
   3. the panels played through Rack's mouse-event path, in three arrangements
   4. two cores side by side, each with its own satellites
-  5. pan, and every example patch, measured inside a running Rack
+  5. Mod and I/O: what they do to the bands, linked and through cables
+  6. pan, and every example patch, measured inside a running Rack
 
-Steps 2 to 5 need VCV Rack 2 on macOS and a self-test build; this script makes
+Steps 2 to 6 need VCV Rack 2 on macOS and a self-test build; this script makes
 one and always restores the normal build afterwards. Rack opens in the
 background and makes no sound.
 
@@ -168,20 +169,23 @@ def check_link():
 
 def check_panels():
     print("3. Panels, played with the mouse")
-    expected = ("bands linked, seq linked, pan linked, mod linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50", "carrier 1", "after two clicks: 2",
-                "channel 3 mode 1 ", "FM 5 = 1 ", "chain 1 ")
+    expected = ("bands linked, seq linked, pan linked, mod linked, io linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50",
+                "carrier 1", "after two clicks: 2", "channel 3 mode 1 ", "FM 5 = 1 ", "chain 1 ", "cut 4 = 1 ", "gates as 1 ")
     for layout in ("row", "stack", "mixed"):
         _, panel, problems = run_panel_test(layout)
         text = "\n".join(panel)
         fader = re.search(r"fader 3 0.71 > ([\d.]+)", text)
         pan = re.search(r"band 1 knob -0.50 > (-?[\d.]+)", text)
         knob = re.search(r"its knob 0.50 > ([\d.]+)", text)
+        threshold = re.search(r"threshold 0.54 > ([\d.]+)", text)
         ok = all(e in text for e in expected) and fader and float(fader.group(1)) < 0.5 and pan and float(pan.group(1)) > -0.2 \
-            and knob and float(knob.group(1)) > 0.55
+            and knob and float(knob.group(1)) > 0.55 and threshold and float(threshold.group(1)) > 0.59
         missing = [e for e in expected if e not in text]
-        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators" % layout,
-               "all five linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px; Mod knob 0.50 to %s over 60 px" % (
-                   fader.group(1) if fader else "?", pan.group(1) if pan else "?", knob.group(1) if knob else "?")
+        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut and threshold" % layout,
+               "all six linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px; Mod knob 0.50 to %s over 60 px; "
+               "I/O threshold 0.54 to %s over 60 px" % (
+                   fader.group(1) if fader else "?", pan.group(1) if pan else "?", knob.group(1) if knob else "?",
+                   threshold.group(1) if threshold else "?")
                if not missing else "missing: " + "; ".join(missing), ok and not problems)
 
 
@@ -223,8 +227,50 @@ def check_mod():
            "bands 1, 2, 4 and 9 x%.0f, output %.0f dB" % (c["gain1"], c["left_db"]) if c else "no data", ok and not problems)
 
 
+def check_io():
+    print("6. I/O")
+    level = lambda c: 0.5 * (c["left_db"] + c["right_db"])
+    cores, _, problems = run_patch("io_untouched")
+    reference = cores.get(1)
+    record("I/O", "nothing patched: linked, and the bank plays as it does without it", facts(reference) if reference else "no data",
+           reference and reference["linked"] == 1 and reference["left_db"] > -30 and not problems)
+
+    def against_reference(name, what, passes, describe):
+        cores, _, problems = run_patch(name)
+        c = cores.get(1)
+        if not (c and reference):
+            record("I/O", what, "no data", False)
+            return
+        record("I/O", what, describe(c, level(c) - level(reference)), passes(c, level(c) - level(reference)) and not problems)
+
+    against_reference("io_loop", "all sixteen bands out through SENDS and back into RETURNS on one cable: the same sound",
+                      lambda c, change: c["linked"] == 1 and abs(change) < 1,
+                      lambda c, change: "%+.2f dB against nothing patched" % change)
+    against_reference("io_silent_returns", "silence into RETURNS replaces every band: silence out",
+                      lambda c, change: c["linked"] == 1 and c["left_db"] < -80 and c["right_db"] < -80,
+                      lambda c, change: "L %.0f dB, R %.0f dB" % (c["left_db"], c["right_db"]))
+    against_reference("io_dry_returns", "the same with RETURN at zero: the bands themselves stay",
+                      lambda c, change: abs(change) < 0.5, lambda c, change: "%+.2f dB against nothing patched" % change)
+    against_reference("io_one_band", "fifteen bands cut, band 9 through its own send and return jacks: one band is left",
+                      lambda c, change: -22 < change < -6, lambda c, change: "%+.1f dB against all sixteen" % change)
+    against_reference("io_all_cut", "every band cut: the mix is silent",
+                      lambda c, change: c["linked"] == 1 and c["left_db"] < -80 and c["right_db"] < -80,
+                      lambda c, change: "L %.0f dB, R %.0f dB" % (c["left_db"], c["right_db"]))
+
+    def gates(name, what, expected_gain):
+        cores, _, problems = run_patch(name)
+        c = cores.get(1)
+        ok = c and all(c[g] == expected_gain for g in ("gain1", "gain2", "gain4", "gain9"))
+        record("I/O", what, "bands 1, 2, 4 and 9 x%.0f, x%.0f, x%.0f, x%.0f" % (c["gain1"], c["gain2"], c["gain4"], c["gain9"]) if c else "no data",
+               ok and not problems)
+
+    gates("io_gates_mute", "GATES into the mutes of Bands, threshold under the noise: every gate is high and mutes its band", 0)
+    gates("io_gates_closed", "the same with the threshold above the noise: no gate, no mute", 1)
+    gates("io_gate_jack", "band 9's own gate jack into the mutes: one gate mutes all", 0)
+
+
 def check_patches():
-    print("6. Pan and the example patches, in a running Rack")
+    print("7. Pan and the example patches, in a running Rack")
     cores, _, problems = run_patch("pan_hard_left")
     c = cores.get(1)
     record("Pan", "all bands hard left: the right channel is silent", facts(c) if c else "no data",
@@ -255,6 +301,10 @@ def check_patches():
             lambda c: "an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, " + facts(c[1]))
     example("06 Wave through the chord", lambda c: c[1]["linked"] and c[1]["pan"] and audible(c[1]), lambda c: "Mod and Pan linked, " + facts(c[1]))
     example("07 Sixteen envelopes", lambda c: c[1]["linked"] and audible(c[1]), lambda c: "Mod linked, envelopes fired by the core, " + facts(c[1]))
+    example("08 Gated chord",
+            lambda c: c[1]["linked"] and c[11]["linked"] and c[1]["peak"] > 0.05 and audible(c[11])
+            and all(c[11][g] in (0, 1) for g in ("gain1", "gain2", "gain4", "gain9")),
+            lambda c: "both towers linked; bursts " + facts(c[1]) + "; the chord, its bands fully open or shut by the gates, " + facts(c[11]))
 
 
 def write_report():
@@ -300,6 +350,7 @@ def main():
         check_panels()
         check_two_cores()
         check_mod()
+        check_io()
         check_patches()
     finally:
         # Never leave a self-test binary behind for `make dist` to package.

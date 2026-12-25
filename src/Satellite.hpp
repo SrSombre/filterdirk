@@ -3,7 +3,8 @@
 // How to add a satellite:
 //   1. Derive the module from fd::Satellite and its panel from fd::SatelliteWidget.
 //   2. In process(): call receive() first, then publish() what the module does
-//      to the bands (gain, envelope and/or pan; leave out what it does not touch).
+//      to the bands (gain, envelope, pan, mix and/or returns; leave out what it
+//      does not touch).
 //   3. Build the panel with ui::addFrame, ui::addInputJack and friends, and add
 //      its background to tools/build_panels.py.
 //   4. Register the model in plugin.hpp, plugin.cpp and plugin.json.
@@ -20,6 +21,11 @@ struct Contribution {
     const float* gain = nullptr;       // 0..1 and above, smoothed by the core
     const float* envelope = nullptr;   // 0..1, applied by the core as it is
     const float* pan = nullptr;        // -1..1, and this satellite then places the bands
+    const float* mix = nullptr;        // 0..1, how much of the band stays in the core's mix
+    // A signal that takes a band's place in the mix: how far (0 = not at all,
+    // 1 = fully) and the signal itself, 1.0 = 5 V. Give both or neither.
+    const float* returnMix = nullptr;
+    const float* returnAudio = nullptr;
 };
 
 struct Satellite : Module {
@@ -90,6 +96,10 @@ struct Satellite : Module {
             bus.gain[b].store(contribution.gain ? contribution.gain[b] : 1.f, std::memory_order_relaxed);
             bus.envelope[b].store(contribution.envelope ? contribution.envelope[b] : 1.f, std::memory_order_relaxed);
             if (contribution.pan) bus.pan[b].store(contribution.pan[b], std::memory_order_relaxed);
+            bus.mix[b].store(contribution.mix ? contribution.mix[b] : 1.f, std::memory_order_relaxed);
+            bool returns = contribution.returnMix && contribution.returnAudio;
+            bus.returnMix[b].store(returns ? contribution.returnMix[b] : 0.f, std::memory_order_relaxed);
+            if (returns) bus.returnAudio[b].store(contribution.returnAudio[b], std::memory_order_relaxed);
         }
         bus.placesBands.store(contribution.pan != nullptr, std::memory_order_relaxed);
     }
@@ -103,14 +113,17 @@ struct Satellite : Module {
     // The link is stored so that a loaded patch is connected from its first
     // sample, before the panel has had a frame to work it out again. (A
     // duplicated satellite starts with its original's core for the same reason,
-    // until its own panel has looked, a few frames later.)
+    // until its own panel has looked, a few frames later.) A module that has
+    // already looked keeps what it found: a preset made in another patch carries
+    // a core that is not here.
     json_t* dataToJson() override {
         json_t* root = json_object();
         json_object_set_new(root, "core", json_integer(panelCoreId.load()));
         return root;
     }
     void dataFromJson(json_t* root) override {
-        if (json_t* j = json_object_get(root, "core")) panelCoreId.store(json_integer_value(j));
+        json_t* stored = json_object_get(root, "core");
+        if (stored && panelCoreId.load() < 0) panelCoreId.store(json_integer_value(stored));
     }
 
 private:

@@ -31,6 +31,7 @@ struct FilterdirkSeq : fd::Satellite {
             configParam(DECAY_TRIM_PARAMS + b, -1.f, 1.f, 0.f, string::f("Band %d decay", b + 1), "x", 4.f);
             stepModes[b] = (int)fd::StepMode::Open;
             envelopeLevel[b] = 1.f;
+            openness[b] = 1.f;
             decayKnobSeen[b] = decayTrimSeen[b] = -2.f;
         }
         configParam(ATTACK_PARAM, 0.f, 1.f, 0.1f, "Attack", " ms", 400.f, 0.5f);
@@ -96,6 +97,8 @@ private:
     fd::PluckEnvelope envelopes[fd::NUM_BANDS];
     fd::Xorshift32 random;
     float envelopeLevel[fd::NUM_BANDS];   // what goes to the core: the envelope, or 1 for a band left alone
+    float openness[fd::NUM_BANDS];        // 1 for a band left alone, 0 for one the envelope gates
+    float opennessStep = 1.f;
     float attackStep = 1.f;
     float decayFactor[fd::NUM_BANDS] = {};
     // What the decay factors were last worked out from. Starting below any
@@ -107,6 +110,7 @@ private:
     uint32_t lastPlucked = 0;   // the bands that tick plucked
 
     static constexpr float MAX_DIVIDE = 16.f;
+    static constexpr float OPEN_GLIDE_SECONDS = 0.0015f;
 
     void readControls(const ProcessArgs& args) {
         for (int b = 0; b < fd::NUM_BANDS; b++) {
@@ -125,6 +129,7 @@ private:
             lights[ENVELOPE_LIGHTS + b].setBrightness(envelopes[b].level);
         }
         sampleRateSeen = args.sampleRate;
+        opennessStep = args.sampleTime / OPEN_GLIDE_SECONDS;
         attackStep = fd::attackStepFor(fd::pluckAttackSeconds(params[ATTACK_PARAM].getValue()), args.sampleRate);
         sequencer.length = fd::choiceOf<int>(params[LENGTH_PARAM]);
         sequencer.direction = fd::choiceOf<fd::Direction>(params[DIRECTION_PARAM]);
@@ -147,8 +152,7 @@ private:
             // same sample. If the clock came first, the step it played was not the
             // first step: play the first step now, and take the other back while it
             // is still on its way up (once it has sounded, cutting it would click).
-            static const float SAME_MOMENT = 0.001f;   // seconds, the Rack convention
-            if (!tick && sinceTick < SAME_MOMENT) {
+            if (!tick && sinceTick < fd::SAME_MOMENT_SECONDS) {
                 for (int b = 0; b < fd::NUM_BANDS; b++)
                     if ((lastPlucked & (1u << b)) && envelopes[b].rising) envelopes[b].reset();
                 tick = true;
@@ -174,7 +178,11 @@ private:
             float level = envelopes[b].process(attackStep, decayFactor[b]);
             // A band is silenced between plucks once it is in the sequence or has
             // a trigger patched. Every other band is left alone.
-            envelopeLevel[b] = (sequencer.gates(b) || hasTrigger) ? level : 1.f;
+            // Going from one to the other is a short glide, or a sounding band
+            // would click when its step button or LENGTH takes it in or out.
+            bool open = !(sequencer.gates(b) || hasTrigger);
+            openness[b] = open ? std::min(1.f, openness[b] + opennessStep) : std::max(0.f, openness[b] - opennessStep);
+            envelopeLevel[b] = openness[b] >= 1.f ? 1.f : level + openness[b] * (1.f - level);
             if (wanted) outputs[ENVELOPE_OUTPUT].setVoltage(level * fd::CV_FULL_RANGE_VOLTS, b);
         }
     }

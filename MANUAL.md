@@ -1,6 +1,6 @@
 # Filterdirk manual
 
-For Filterdirk 2.1. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
+For Filterdirk 2.2. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
 
 Filterdirk splits sound into sixteen four-pole bands between 62 Hz and 10.5 kHz and lets you decide, per band and per moment, how much comes through. The bands sit on B and E in every octave, so everything that rings, oscillates or gets plucked is in tune with everything else. Used on its own signal it is a filter bank you can sweep, draw and morph. With a second signal on the carrier input it is a vocoder.
 
@@ -12,7 +12,7 @@ The modules share one idea: **a band's level is the product of everything that t
 2. Cable **L** and **R** to inputs 1 and 2 of Audio.
 3. Set **CARRIER** to **OSC** or **NSE**: the module makes sound by itself. Or leave it on **EXT** and patch any sound into **IN**. On EXT with nothing in IN it stays silent.
 
-The plugin comes with seven example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then Filterdirk). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
+The plugin comes with eight example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then Filterdirk). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
 
 ## Filterdirk (the core)
 
@@ -146,6 +146,33 @@ Untouched, it plays sixteen 1 Hz LFOs that form one wave across the channels.
 | **RESET** | LFOs back in step, as one wave; a chain back to channel 1. |
 | **ALL** | Polyphonic, the sixteen channels as 0 to 10 V. Into PAN CV of Filterdirk Pan it makes the bands move in stereo instead of in level. |
 
+## Filterdirk I/O
+
+Every band of the core on its own jacks: a send, a return and a gate per band. Use it to process single bands with other modules, to mix the bands somewhere else, or to let the spectrum of a sound trigger things.
+
+| Per band | |
+|---|---|
+| **Meter** | How loud the input is in this band, with the gate threshold as a white line. The bar lights up fully while the band's gate is high. |
+| **Button** | Lit: the band is taken out of the core's mix. Its send still plays, so you can mix that band elsewhere. |
+| **SEND** | The band by itself, after its faders, envelopes and mutes, before the core's DRIVE. |
+| **RETURN** | What you patch here takes the band's place in the core's mix, at the band's place in the stereo field. Send a band out, through a delay or a distortion, and back in. |
+| **GATE** | 10 V while the input is loud in this band. It listens to what the core listens to: the IN input, or the carrier when IN is empty. While FREEZE holds the envelopes, the gates and meters hold too. |
+
+| For all bands | |
+|---|---|
+| **THRESHOLD** | How loud a band has to be for its gate, -40 to +12 dB. A gate falls again 6 dB below where it rose, so it does not chatter. How fast gates react follows the core's SMOOTH. |
+| **TRIGGER / GATE** | Gate: high for as long as the band is loud. Trigger: a 1 ms pulse each time it gets loud. |
+| **RETURN** | From the band itself (left) to only what came back (right). In between, both. |
+| **RETURNS** | Polyphonic: channel 1 returns into band 1 and so on. A band's own jack goes first. |
+| **SENDS**, **GATES** | Polyphonic, all sixteen on one cable. |
+
+Two things to know:
+
+- Every other band leaves the core inverted; that is what makes the bank add up flat. A send carries its band as it is in the mix, so sends summed in another mixer give the core's own sound.
+- A band that makes the trip through a cable comes back a few samples after the bands that stayed. You will not hear that as a delay, but next to its neighbours the band adds up slightly differently: measured, about 0.6 dB less on white noise with every other band returned one sample late, 1.6 dB at three samples. With all bands returned, or with an effect in the loop, it does not matter.
+
+Ideas: GATES into LEVEL CV of Bands is a gate per band, so only the loud parts of a spectrum pass. A single GATE into a drum module makes a kick or a hi-hat in your input play something else. SENDS into the RETURNS of a second tower puts one sound's bands in another core's stereo picture.
+
 ## How to read the panels
 
 The same on every dirk.works module:
@@ -160,7 +187,7 @@ One exception: on the core's display and morph pad the four shapes are amber, re
 
 ## Placing satellites
 
-All five modules are 34 HP wide, so they line up when stacked.
+All six modules are 34 HP wide, so they line up when stacked.
 
 A satellite works for a core when it stands
 
@@ -170,4 +197,4 @@ A satellite works for a core when it stands
 
 If both apply, the row wins: a satellite in a row that starts at a core belongs to that core.
 
-So a tower, a row, or Bands under the core with Seq beside Bands all work. Two towers side by side stay separate. The violet light in the header of every module shows the link; a satellite that finds no core says so in red. Two cores each keep their own satellites.
+So a tower, a row, or Bands under the core with Seq beside Bands all work. Two towers side by side stay separate. The violet light in the header of every module shows the link; a satellite that finds no core says so in red (Mod does not: it also works on its own). Two cores each keep their own satellites.

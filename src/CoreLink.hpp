@@ -49,12 +49,18 @@ struct SatelliteBus {
     std::atomic<float> envelope[NUM_BANDS];   // envelopes the core applies as they are, sample by sample
     std::atomic<bool> placesBands{false};     // this satellite places the bands in the stereo field
     std::atomic<float> pan[NUM_BANDS];        // -1 left .. +1 right
+    std::atomic<float> mix[NUM_BANDS];        // 1 = the band stays in the core's mix, 0 = taken out
+    std::atomic<float> returnMix[NUM_BANDS];      // above 0: this satellite brings a signal back for the band; 1 = it replaces the band
+    std::atomic<float> returnAudio[NUM_BANDS];    // that signal, 1.0 = 5 V
 
     SatelliteBus() {
         for (int b = 0; b < NUM_BANDS; b++) {
             gain[b] = 1.f;
             envelope[b] = 1.f;
             pan[b] = 0.f;
+            mix[b] = 1.f;
+            returnMix[b] = 0.f;
+            returnAudio[b] = 0.f;
         }
     }
 };

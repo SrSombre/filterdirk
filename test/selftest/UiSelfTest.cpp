@@ -5,6 +5,7 @@
 #ifdef FD_SELFTEST
 #include "Filterdirk.hpp"
 #include "FilterdirkBands.hpp"
+#include "FilterdirkIO.hpp"
 #include "FilterdirkMod.hpp"
 #include "FilterdirkPan.hpp"
 #include "FilterdirkSeq.hpp"
@@ -14,7 +15,7 @@ namespace {
 
 struct UiTest {
     std::string outputFolder;
-    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr, *mod = nullptr;
+    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr, *mod = nullptr, *io = nullptr;
 
     struct Step {
         int framesAfter;   // frames to wait before the next step
@@ -86,7 +87,7 @@ struct UiTest {
         then(30, [this]() {
             // A tower needs a tall window, a row a wide one.
             bool stacked = bands->box.pos.y > core->box.pos.y + 1.f;
-            APP->window->setSize(stacked ? Vec(900, 1100) : Vec(1700, 520));
+            APP->window->setSize(stacked ? Vec(900, 1100) : Vec(1900, 520));
             INFO("UITEST layout: %s", stacked ? "stacked under the core" : "side by side");
         });
         // Three times: the first call changes the zoom, and only then is the offset right.
@@ -175,9 +176,20 @@ struct UiTest {
                  param(mod, FilterdirkMod::MODE_PARAMS + 2), param(mod, FilterdirkMod::FIRST_PARAMS + 2), param(mod, FilterdirkMod::FM_PARAMS + 4),
                  param(mod, FilterdirkMod::CHAIN_PARAM));
         });
+        // I/O: band 4 out of the mix, a higher threshold, gates become triggers.
+        then(15, [this]() {
+            click(centreOf(io, FilterdirkIO::CUT_PARAMS + 3));
+            dragBy(centreOf(io, FilterdirkIO::THRESHOLD_PARAM), -60.f);
+            click(centreOf(io, FilterdirkIO::GATE_MODE_PARAM));
+        });
         then(5, [this]() {
-            INFO("UITEST link: bands %s, seq %s, pan %s, mod %s", linked(bands) ? "linked" : "NOT linked", linked(seq) ? "linked" : "NOT linked",
-                 linked(pan) ? "linked" : "NOT linked", linked(mod) ? "linked" : "NOT linked");
+            INFO("UITEST io: cut 4 = %.0f (expected 1), threshold 0.54 > %.2f (60 px up), gates as %.0f (expected 1)",
+                 param(io, FilterdirkIO::CUT_PARAMS + 3), param(io, FilterdirkIO::THRESHOLD_PARAM), param(io, FilterdirkIO::GATE_MODE_PARAM));
+        });
+        then(5, [this]() {
+            INFO("UITEST link: bands %s, seq %s, pan %s, mod %s, io %s", linked(bands) ? "linked" : "NOT linked",
+                 linked(seq) ? "linked" : "NOT linked", linked(pan) ? "linked" : "NOT linked", linked(mod) ? "linked" : "NOT linked",
+                 linked(io) ? "linked" : "NOT linked");
         });
         // A faster LFO so the sequence moves while the picture is taken.
         then(150, [this]() { dragBy(centreOf(core, Filterdirk::LFO_RATE_PARAM), -160.f); });
@@ -206,8 +218,9 @@ struct UiTest {
             if (w->module->model == modelFilterdirkSeq) seq = w;
             if (w->module->model == modelFilterdirkPan) pan = w;
             if (w->module->model == modelFilterdirkMod) mod = w;
+            if (w->module->model == modelFilterdirkIO) io = w;
         }
-        return core && bands && seq && pan && mod;
+        return core && bands && seq && pan && mod && io;
     }
 
     void frame(ModuleWidget* caller) {

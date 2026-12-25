@@ -28,6 +28,18 @@ inline float modDecaySeconds(float knob) {
     return MOD_DECAY_SHORTEST * std::pow(MOD_DECAY_LONGEST / MOD_DECAY_SHORTEST, clampf(knob, 0.f, 1.f));
 }
 
+// The other way round, for a value that is typed in: where the knob stands for it.
+inline float modKnobForTime(float seconds, float shortest, float longest) {
+    if (!(seconds > shortest)) return 0.f;
+    return clampf(std::log(seconds / shortest) / std::log(longest / shortest), 0.f, 1.f);
+}
+inline float modLfoKnob(float hertz) {
+    if (!(hertz > 0.f)) return 0.f;
+    return clampf((std::log2(hertz) / MOD_RATE_OCTAVES + 1.f) * 0.5f, 0.f, 1.f);
+}
+inline float modAttackKnob(float seconds) { return modKnobForTime(seconds, MOD_ATTACK_SHORTEST, MOD_ATTACK_LONGEST); }
+inline float modDecayKnob(float seconds) { return modKnobForTime(seconds, MOD_DECAY_SHORTEST, MOD_DECAY_LONGEST); }
+
 // One cycle of an LFO, phase 0..1, level 0..1, starting at the bottom. `shape`
 // glides from sine through triangle, saw and square to random; `randomFrom`
 // and `randomTo` are the two levels the random shape moves between.
@@ -121,6 +133,9 @@ public:
                 mode[b] = c.mode;
                 stage[b] = Stage::Rest;
                 envelope[b] = 0.f;
+                // The channel a chain is playing starts again in its new mode;
+                // left at rest it would never finish and the chain would stand still.
+                if (chained && chainRunning && chainStarted && b == chainAt) start(b);
             }
             int before = (b + NUM_BANDS - 1) % NUM_BANDS;
             float octaves = clampf(c.speedOctaves, -MAX_SPEED_OCTAVES, MAX_SPEED_OCTAVES);

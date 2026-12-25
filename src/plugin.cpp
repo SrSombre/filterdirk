@@ -9,4 +9,5 @@ void init(Plugin* p) {
     p->addModel(modelFilterdirkSeq);
     p->addModel(modelFilterdirkPan);
     p->addModel(modelFilterdirkMod);
+    p->addModel(modelFilterdirkIO);
 }

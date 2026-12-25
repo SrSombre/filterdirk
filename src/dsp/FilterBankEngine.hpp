@@ -221,11 +221,16 @@ struct Params {
     float bandEnvelope[NUM_BANDS];   // applied as it is, sample by sample: envelopes with their own edges
     bool hasBandPan = false;         // a satellite places the bands; `stereo` is then ignored
     float bandPan[NUM_BANDS];        // -1 left .. +1 right
+    // A band can leave the mix and still be heard on its own (bandOutput), and
+    // a signal from outside can take its place: a send and a return per band.
+    float bandMix[NUM_BANDS];         // 1 = in the mix, 0 = taken out; smoothed against clicks
+    float bandReturnMix[NUM_BANDS];   // 0 = the band itself, 1 = only what came back; smoothed
+    float bandReturn[NUM_BANDS];      // what came back, 1.0 = full scale
 
     Params() {
         for (int b = 0; b < NUM_BANDS; b++) {
-            bandGain[b] = bandEnvelope[b] = 1.f;
-            bandPan[b] = 0.f;
+            bandGain[b] = bandEnvelope[b] = bandMix[b] = 1.f;
+            bandPan[b] = bandReturnMix[b] = bandReturn[b] = 0.f;
         }
     }
 };
@@ -285,7 +290,7 @@ public:
         clearFilters();
         for (int b = 0; b < NUM_BANDS; b++) follower[b] = envelope[b] = bandLevel[b] = bandOutput[b] = 0.f;
         outLeft = outRight = 0.f;
-        lfoPhase = 0.f;
+        lfoPhase = 0.;
         snapGains = true;
     }
 
@@ -314,7 +319,7 @@ public:
     void restartLfo() {
         const float justStarted = 0.05f;   // of a cycle
         lfoRestarted = lfoPhase > justStarted;
-        lfoPhase = 0.f;
+        lfoPhase = 0.;
     }
 
     // The follower level of a band, scaled so that 1.0 is "open": the gain that
@@ -352,8 +357,12 @@ public:
             float magnitude = std::fabs(out);
             bandLevel[b] += (magnitude > bandLevel[b] ? meterAttack : meterRelease) * (magnitude - bandLevel[b]);
 
-            sumLeft += out * panLeft[b];
-            sumRight += out * panRight[b];
+            // Into the mix goes the band, or what came back for it, unless it was taken out.
+            mix[b] += gainSlew * (clampf(params.bandMix[b], 0.f, 1.f) - mix[b]);
+            returnMix[b] += gainSlew * (clampf(params.bandReturnMix[b], 0.f, 1.f) - returnMix[b]);
+            float mixed = (out + returnMix[b] * (sanitise(params.bandReturn[b]) - out)) * mix[b];
+            sumLeft += mixed * panLeft[b];
+            sumRight += mixed * panRight[b];
         }
 
         // Unity gain for normal levels, rounding off towards 2.0 (10 V).
@@ -371,7 +380,9 @@ private:
     float envelope[NUM_BANDS] = {};   // the same, or held while frozen
     float gain[NUM_BANDS], gainTarget[NUM_BANDS];
     float panLeft[NUM_BANDS], panRight[NUM_BANDS], panLeftTarget[NUM_BANDS], panRightTarget[NUM_BANDS];
-    float lfoPhase = 0.f, lfoStep = 0.f;
+    float mix[NUM_BANDS], returnMix[NUM_BANDS];
+    // Double precision: at the slowest rates one sample is too small a step for a float to count.
+    double lfoPhase = 0., lfoStep = 0.;
     float randomFrom = 0.f, randomTo = 0.f;
     bool lfoRestarted = false;
 
@@ -427,13 +438,15 @@ private:
         // on every block, not only when their frequency changes.
         if (params.source == Source::Oscillators)
             for (int b = 0; b < NUM_BANDS; b++) oscillator[b].renormalise();
-        lfoStep = clampf(params.lfoRate, 0.f, LFO_RATE_MAX_HZ) / sampleRate;
+        lfoStep = (double)clampf(params.lfoRate, 0.f, LFO_RATE_MAX_HZ) / sampleRate;
         updateBandTargets();
         if (snapGains) {
             for (int b = 0; b < NUM_BANDS; b++) {
                 gain[b] = gainTarget[b];
                 panLeft[b] = panLeftTarget[b];
                 panRight[b] = panRightTarget[b];
+                mix[b] = clampf(params.bandMix[b], 0.f, 1.f);
+                returnMix[b] = clampf(params.bandReturnMix[b], 0.f, 1.f);
             }
             snapGains = false;
         }
@@ -494,7 +507,7 @@ private:
     void updateWindow() {
         const float narrowest = 0.6f;   // in bands: below this the level dips between bands
         const float openFrom = 0.85f;   // of the knob: from here the bell fades into "all open"
-        float lfoNow = lfoValue(params.lfoShape, lfoPhase, randomFrom, randomTo);
+        float lfoNow = lfoValue(params.lfoShape, (float)lfoPhase, randomFrom, randomTo);
         scanPosition = clampf(params.scan + lfoNow * clampf(params.lfoSweep, 0.f, 1.f) * 0.5f, 0.f, 1.f);
 
         float width = clampf(params.width, 0.f, 1.f);
@@ -550,7 +563,7 @@ private:
         for (int b = 0; b < NUM_BANDS; b++) {
             float target = morphedShape[b] * morphedShape[b] * windowGain[b] * synthesisEdge[b];
             if (wave > 0.f) {
-                float ripple = lfoValue(params.lfoShape, lfoPhase + params.lfoSpread * b / (float)NUM_BANDS, randomFrom, randomTo);
+                float ripple = lfoValue(params.lfoShape, (float)lfoPhase + params.lfoSpread * b / (float)NUM_BANDS, randomFrom, randomTo);
                 target *= 1.f - wave * (0.5f - 0.5f * ripple);
             }
             target *= clampf(params.bandGain[b], 0.f, ENVELOPE_GAIN_MAX);
@@ -581,7 +594,7 @@ private:
         lfoCycleStarted = lfoRestarted;
         lfoRestarted = false;
         lfoPhase += lfoStep;
-        if (lfoPhase >= 1.f) {
+        if (lfoPhase >= 1.) {
             lfoPhase -= std::floor(lfoPhase);
             lfoCycleStarted = true;
         }

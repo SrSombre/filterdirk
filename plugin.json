@@ -1,7 +1,7 @@
 {
   "slug": "Filterdirk",
   "name": "Filterdirk",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "license": "GPL-3.0-or-later",
   "brand": "dirk.works",
   "author": "Dirk Scholten",
@@ -66,6 +66,17 @@
         "Envelope generator",
         "Function generator",
         "Expander",
+        "Polyphonic"
+      ]
+    },
+    {
+      "slug": "FilterdirkIO",
+      "name": "Filterdirk I/O",
+      "description": "Every band of Filterdirk on its own jacks: sixteen sends, sixteen returns that take a band's place in the mix, and sixteen gates that go high while the input is loud in that band. Process single bands with other modules, or let a sound's spectrum trigger things",
+      "tags": [
+        "Expander",
+        "Utility",
+        "Envelope follower",
         "Polyphonic"
       ]
     }

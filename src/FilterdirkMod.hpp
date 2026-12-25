@@ -32,6 +32,12 @@ struct FilterdirkMod : fd::Satellite {
 
     // The two knobs of a channel mean something else in each mode; their
     // tooltips say which and show the value in its own unit.
+    static constexpr int NUM_SHAPE_NAMES = 5;
+    static const char* shapeName(int shape) {
+        static const char* const NAMES[NUM_SHAPE_NAMES] = {"sine", "triangle", "saw", "square", "random"};
+        return NAMES[clamp(shape, 0, NUM_SHAPE_NAMES - 1)];
+    }
+
     struct ChannelKnobQuantity : ParamQuantity {
         bool second = false;
         int channel() const { return paramId - (second ? (int)SECOND_PARAMS : (int)FIRST_PARAMS); }
@@ -46,8 +52,24 @@ struct FilterdirkMod : fd::Satellite {
         std::string getDisplayValueString() override {
             if (envelope()) return timeText(second ? fd::modDecaySeconds(getValue()) : fd::modAttackSeconds(getValue()));
             if (!second) return string::f("%.3g Hz", fd::modLfoHertz(getValue()));
-            static const char* const NAMES[] = {"sine", "triangle", "saw", "square", "random"};
-            return NAMES[clamp((int)std::round(getValue() * 4.f), 0, 4)];
+            return shapeName((int)std::round(getValue() * (NUM_SHAPE_NAMES - 1)));
+        }
+        // Typed in: "5" or "5 Hz" for a rate, "30 ms" or "2 s" for a time (no
+        // unit means the one on show), a shape by its name.
+        void setDisplayValueString(std::string text) override {
+            if (!envelope() && second) return setShapeByName(text);
+            float number = 0.f;
+            if (!fd::parseNumber(text, number)) return;
+            if (!envelope()) return setValue(fd::modLfoKnob(number));
+            float shown = second ? fd::modDecaySeconds(getValue()) : fd::modAttackSeconds(getValue());
+            bool milliseconds = text.find("ms") != std::string::npos
+                                || (text.find('s') == std::string::npos && shown < 1.f);
+            float seconds = milliseconds ? number / 1000.f : number;
+            setValue(second ? fd::modDecayKnob(seconds) : fd::modAttackKnob(seconds));
+        }
+        void setShapeByName(const std::string& text) {
+            for (int shape = 0; shape < NUM_SHAPE_NAMES; shape++)
+                if (text.find(shapeName(shape)) != std::string::npos) setValue(shape / float(NUM_SHAPE_NAMES - 1));
         }
         static std::string timeText(float seconds) {
             return seconds < 1.f ? string::f("%.3g ms", seconds * 1000.f) : string::f("%.3g s", seconds);
@@ -59,8 +81,10 @@ struct FilterdirkMod : fd::Satellite {
         fd::ModChannel defaults;
         for (int b = 0; b < fd::NUM_BANDS; b++) {
             configSwitch(MODE_PARAMS + b, 0.f, 1.f, 0.f, string::f("Channel %d", b + 1), {"LFO", "Envelope"});
-            configParam<ChannelKnobQuantity>(FIRST_PARAMS + b, 0.f, 1.f, defaults.first);
-            configParam<ChannelKnobQuantity>(SECOND_PARAMS + b, 0.f, 1.f, defaults.second)->second = true;
+            // The names are what a MIDI mapping shows; the tooltip says what the knob does in its mode.
+            configParam<ChannelKnobQuantity>(FIRST_PARAMS + b, 0.f, 1.f, defaults.first, string::f("Channel %d rate or attack", b + 1));
+            configParam<ChannelKnobQuantity>(SECOND_PARAMS + b, 0.f, 1.f, defaults.second, string::f("Channel %d shape or decay", b + 1))
+                ->second = true;
             configSwitch(FM_PARAMS + b, 0.f, 1.f, 0.f, string::f("Channel %d speed follows channel %d", b + 1, b == 0 ? fd::NUM_BANDS : b),
                          {"Off", "On"});
             configInput(TRIGGER_INPUTS + b, string::f("Channel %d: trigger for its envelope, 1 V per octave for its LFO", b + 1));
@@ -86,7 +110,7 @@ struct FilterdirkMod : fd::Satellite {
 
     void process(const ProcessArgs& args) override {
         receive();
-        followTriggers();
+        followTriggers(args);
         if (controlTick()) readControls();
 
         // Something listening to the outputs gets every sample. The bands of the
@@ -122,18 +146,35 @@ private:
     float gain[fd::NUM_BANDS];
     bool outputsInUse = false;
     int settingsCountdown = 0;
+    float sinceClock = 1.f;     // seconds since the last clock tick
+    uint32_t lastClocked = 0;   // the channels that tick started
 
     // Pulses are short: look at every sample.
-    void followTriggers() {
-        if (resetTrigger.process(inputs[RESET_INPUT].getVoltage(), fd::TRIGGER_LOW, fd::TRIGGER_HIGH)) modulator.reset();
+    void followTriggers(const ProcessArgs& args) {
+        sinceClock += args.sampleTime;
+        if (resetTrigger.process(inputs[RESET_INPUT].getVoltage(), fd::TRIGGER_LOW, fd::TRIGGER_HIGH)) {
+            modulator.reset();
+            // A clock that came just before the reset meant the same beat: the
+            // envelopes it started are started again, or that beat would be silent.
+            if (sinceClock < fd::SAME_MOMENT_SECONDS)
+                for (int b = 0; b < fd::NUM_BANDS; b++)
+                    if (lastClocked & (1u << b)) modulator.trigger(b);
+        }
         bool clock = inputs[CLOCK_INPUT].isConnected()
                          ? clockTrigger.process(inputs[CLOCK_INPUT].getVoltage(), fd::TRIGGER_LOW, fd::TRIGGER_HIGH)
                          : core.clock;
+        if (clock) {
+            sinceClock = 0.f;
+            lastClocked = 0;
+        }
         for (int b = 0; b < fd::NUM_BANDS; b++) {
             if (!isEnvelope(b)) continue;
             Input& own = inputs[TRIGGER_INPUTS + b];
-            bool fire = own.isConnected() ? triggers[b].process(own.getVoltage(), fd::TRIGGER_LOW, fd::TRIGGER_HIGH) : clock;
-            if (fire) modulator.trigger(b);
+            bool byClock = !own.isConnected();
+            bool fire = byClock ? clock : triggers[b].process(own.getVoltage(), fd::TRIGGER_LOW, fd::TRIGGER_HIGH);
+            if (!fire) continue;
+            modulator.trigger(b);
+            if (byClock) lastClocked |= 1u << b;
         }
     }
 

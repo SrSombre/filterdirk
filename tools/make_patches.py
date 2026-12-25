@@ -3,7 +3,7 @@
 the patches the tests use (build/testpatches/).
 
 The examples use only Filterdirk modules and Rack's own Audio module, so they
-open on any installation. The one exception is the last, which feeds the bank
+open on any installation. The one exception is "05 Saw through the bank", which feeds the bank
 an oscillator from VCV's free Fundamental plugin. Every one is measured by
 test/verify.py.
 Controls are named, not numbered: module_ids.py reads the numbers from src/.
@@ -14,7 +14,7 @@ import json
 import math
 import os
 
-from module_ids import BANDS, CORE, MOD, NUM_BANDS, PAN, ROOT, SEQ
+from module_ids import BANDS, CORE, IO, MOD, NUM_BANDS, PAN, ROOT, SEQ
 
 CABLE_COLOR = "#ffa21f"
 PANEL_HP = 34
@@ -49,7 +49,7 @@ def module(module_id, model, column, row, prm=None, data=None, bypass=False):
 
 
 def audio(module_id, column, row):
-    return {"id": module_id, "plugin": "Core", "model": "AudioInterface2", "params": [], "pos": [column * PANEL_HP, row]}
+    return {"id": module_id, "plugin": "Core", "model": "AudioInterface2", "params": [], "pos": [round(column * PANEL_HP), row]}
 
 
 def saw_oscillator(module_id, column, row, semitones):
@@ -137,6 +137,20 @@ EXAMPLES = {
         module(2, "FilterdirkMod", 0, 1, params(MOD, MODE_PARAMS=all_bands(ENVELOPE), FIRST_PARAMS=all_bands(0.05),
                                                 SECOND_PARAMS={band: 0.3 + 0.025 * band for band in range(NUM_BANDS)})),
         audio(9, 1, 0)], to_audio(1, 9)),
+
+    # I/O as a gate per band: the left tower makes noise bursts, the right tower
+    # listens to them. Where a burst is loud a gate goes high and opens that note
+    # of the chord, hard on and hard off. Turn THRESHOLD to let more or fewer through.
+    "08 Gated chord": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE, RESONANCE_PARAM=0.35, LFO_RATE_PARAM=3.0)),
+        module(2, "FilterdirkSeq", 0, 1, params(SEQ, ATTACK_PARAM=0, DECAY_PARAM=0.3, DIRECTION_PARAM=RANDOM),
+               {"modes": [PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, REST, PLAY, REST, PLAY, PLAY, REST, PLAY, PLAY, REST]}),
+        module(11, "Filterdirk", 1, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, RESONANCE_PARAM=0.2, DRIVE_PARAM=0.8)),
+        module(12, "FilterdirkIO", 1, 1, params(IO, THRESHOLD_PARAM=0.62)),
+        module(13, "FilterdirkBands", 1, 2),
+        audio(9, 2, 0)],
+        [cable(1, 1, CORE.output["LEFT_OUTPUT"], 11, CORE.input["IN_INPUT"]),
+         cable(2, 12, IO.output["GATES_OUTPUT"], 13, BANDS.input["LEVEL_INPUT"])] + to_audio(11, 9, 3)),
 }
 
 # What the link test sets, and test/verify.py expects to arrive at the core.
@@ -146,14 +160,15 @@ NOISE_CORE = params(CORE, SOURCE_PARAM=NOISE, LFO_RATE_PARAM=3.0)
 
 
 def tower(layout):
-    """Core, Bands, Seq, Pan and Mod in one of three arrangements, for the panel test."""
-    places = {"row": [(1, 0), (2, 0), (3, 0), (4, 0)], "stack": [(0, 1), (0, 2), (0, 3), (0, 4)],
-              "mixed": [(0, 1), (1, 1), (1, 0), (2, 1)]}[layout]
+    """Core, Bands, Seq, Pan, Mod and I/O in one of three arrangements, for the panel test."""
+    places = {"row": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)], "stack": [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5)],
+              "mixed": [(0, 1), (1, 1), (1, 0), (2, 1), (1, 2)]}[layout]
     return patch([module(1, "Filterdirk", 0, 0),
                   module(2, "FilterdirkBands", *places[0]),
                   module(3, "FilterdirkSeq", *places[1]),
                   module(4, "FilterdirkPan", *places[2]),
-                  module(5, "FilterdirkMod", *places[3])])
+                  module(5, "FilterdirkMod", *places[3]),
+                  module(6, "FilterdirkIO", *places[4])])
 
 
 TESTS = {
@@ -192,6 +207,53 @@ TESTS = {
     "mod_once": patch([
         module(1, "Filterdirk", 0, 0, NOISE_CORE),
         module(2, "FilterdirkMod", 0, 1, params(MOD, CHAIN_PARAM=CHAIN_ONCE, RATE_PARAM=3))]),
+    # I/O below a core with nothing patched: the reference level for the next ones.
+    "io_untouched": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1)]),
+    # Every band out through SENDS and straight back into RETURNS, on one polyphonic cable.
+    "io_loop": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1)],
+        [cable(1, 2, IO.output["SENDS_OUTPUT"], 2, IO.input["RETURNS_INPUT"])]),
+    # A second I/O two rows down has no core, so its sends are silent: returned, they replace every band.
+    "io_silent_returns": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1),
+        module(3, "FilterdirkIO", 0, 3)],
+        [cable(1, 3, IO.output["SENDS_OUTPUT"], 2, IO.input["RETURNS_INPUT"])]),
+    # The same, with RETURN at zero: the bands themselves stay.
+    "io_dry_returns": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, RETURN_PARAM=0)),
+        module(3, "FilterdirkIO", 0, 3)],
+        [cable(1, 3, IO.output["SENDS_OUTPUT"], 2, IO.input["RETURNS_INPUT"])]),
+    # One band through single jacks: send 9 into return 9, every other band cut.
+    "io_one_band": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, CUT_PARAMS={band: 1 for band in range(NUM_BANDS) if band != 8}))],
+        [cable(1, 2, IO.output["SEND_OUTPUTS"] + 8, 2, IO.input["RETURN_INPUTS"] + 8)]),
+    "io_all_cut": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, CUT_PARAMS=all_bands(1)))]),
+    # Gates into the mutes of Bands: noise is loud in every band, so every band mutes itself.
+    "io_gates_mute": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, THRESHOLD_PARAM=0.3)),
+        module(3, "FilterdirkBands", 0, 2)],
+        [cable(1, 2, IO.output["GATES_OUTPUT"], 3, BANDS.input["MUTE_INPUT"])]),
+    # The same with the threshold above the noise: no gate, no mute.
+    "io_gates_closed": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, THRESHOLD_PARAM=1)),
+        module(3, "FilterdirkBands", 0, 2)],
+        [cable(1, 2, IO.output["GATES_OUTPUT"], 3, BANDS.input["MUTE_INPUT"])]),
+    # A single gate jack: band 9's gate into the mute input, which a mono cable spreads over all bands.
+    "io_gate_jack": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkIO", 0, 1, params(IO, THRESHOLD_PARAM=0.3)),
+        module(3, "FilterdirkBands", 0, 2)],
+        [cable(1, 2, IO.output["GATE_OUTPUTS"] + 8, 3, BANDS.input["MUTE_INPUT"])]),
     "pan_hard_left": patch([
         module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE)),
         module(3, "FilterdirkPan", 0, 1, params(PAN, PAN_PARAMS=all_bands(-1)))]),

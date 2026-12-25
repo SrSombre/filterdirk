@@ -21,8 +21,10 @@ struct FilterdirkBands : fd::Satellite {
         }
         std::string getUnit() override { return " dB"; }
         void setDisplayValueString(std::string text) override {
-            float gain = std::pow(10.f, std::atof(text.c_str()) / 20.f);
-            setValue(std::sqrt(gain * 0.5f));
+            float db = 0.f;
+            if (text.find("inf") != std::string::npos) return setValue(0.f);
+            if (!fd::parseNumber(text, db)) return;
+            setValue(std::sqrt(std::pow(10.f, db / 20.f) * 0.5f));
         }
     };
 
@@ -77,9 +79,8 @@ private:
     // Every band on its own channel, after all gains and before the core's drive.
     void writeBands() {
         if (!outputs[BANDS_OUTPUT].isConnected()) return;
-        static const float CEILING_VOLTS = 12.f;
         outputs[BANDS_OUTPUT].setChannels(fd::NUM_BANDS);
         for (int b = 0; b < fd::NUM_BANDS; b++)
-            outputs[BANDS_OUTPUT].setVoltage(fd::clampf(core.bandOutput[b] * fd::AUDIO_VOLTS, -CEILING_VOLTS, CEILING_VOLTS), b);
+            outputs[BANDS_OUTPUT].setVoltage(fd::clampf(core.bandOutput[b] * fd::AUDIO_VOLTS, -fd::BAND_CEILING_VOLTS, fd::BAND_CEILING_VOLTS), b);
     }
 };
