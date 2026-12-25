@@ -25,6 +25,7 @@ import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PLUGIN_SLUG = json.load(open(os.path.join(ROOT, "plugin.json")))["slug"]
 RACK_APP = os.environ.get("RACK_APP", "/Applications/VCV Rack 2 Free.app")
 PLUGIN_FOLDER = "plugins-mac-arm64" if platform.machine() == "arm64" else "plugins-mac-x64"
 INSTALLED_PLUGINS = os.path.expanduser(os.path.join("~/Library/Application Support/Rack2", PLUGIN_FOLDER))
@@ -48,7 +49,7 @@ def record(group, what, measured, passed):
 def rack_user_folder(patch_path):
     """A throwaway Rack user folder holding only this plugin and one patch."""
     user = tempfile.mkdtemp(prefix="filterdirk-test-")
-    plugin = os.path.join(user, PLUGIN_FOLDER, "Filterdirk")
+    plugin = os.path.join(user, PLUGIN_FOLDER, PLUGIN_SLUG)
     os.makedirs(plugin)
     os.makedirs(os.path.join(user, "autosave"))
     for item in ("plugin.dylib", "plugin.json", "res", "presets"):

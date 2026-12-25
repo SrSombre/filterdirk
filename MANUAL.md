@@ -12,7 +12,7 @@ The modules share one idea: **a band's level is the product of everything that t
 2. Cable **L** and **R** to inputs 1 and 2 of Audio.
 3. Set **CARRIER** to **OSC** or **NSE**: the module makes sound by itself. Or leave it on **EXT** and patch any sound into **IN**. On EXT with nothing in IN it stays silent.
 
-The plugin comes with eight example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then Filterdirk). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
+The plugin comes with eight example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then dirkworks). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
 
 ## Filterdirk (the core)
 

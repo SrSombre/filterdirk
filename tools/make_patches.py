@@ -18,6 +18,7 @@ from module_ids import BANDS, CORE, IO, MOD, NUM_BANDS, PAN, ROOT, SEQ
 
 CABLE_COLOR = "#ffa21f"
 PANEL_HP = 34
+PLUGIN_SLUG = json.load(open(os.path.join(ROOT, "plugin.json")))["slug"]   # what a patch calls the plugin
 EXTERNAL, NOISE, OSCILLATORS = 0, 1, 2                           # the core's CARRIER switch
 OPEN, PLAY, REST = 0, 1, 2                                       # a step button in Seq
 FORWARD, REVERSE, PENDULUM, RANDOM, ALL = 0, 1, 2, 3, 4          # Seq's DIRECTION
@@ -40,7 +41,7 @@ def params(module, **values):
 
 
 def module(module_id, model, column, row, prm=None, data=None, bypass=False):
-    m = {"id": module_id, "plugin": "Filterdirk", "model": model, "params": prm or [], "pos": [column * PANEL_HP, row]}
+    m = {"id": module_id, "plugin": PLUGIN_SLUG, "model": model, "params": prm or [], "pos": [column * PANEL_HP, row]}
     if data:
         m["data"] = data
     if bypass:

@@ -99,7 +99,7 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | full FM from a channel at zero slows the next three octaves: 4 cycles against 32 | pass |
 | FM DEPTH at zero leaves the speed alone: 8 cycles in 8 s | pass |
 | values that are not a number never leave a channel | pass |
-| sixteen channels with FM cost 0.63% of one core at 48 kHz on this machine | pass |
+| sixteen channels with FM cost 0.81% of one core at 48 kHz on this machine | pass |
 | every band sent out and brought straight back: the same mix one sample later (largest difference 3e-08) | pass |
 | white noise, all sixteen bands back 3 samples late: -0.00 dB; only every other band, 1 sample late: -0.62 dB, 3 samples: -1.59 dB | pass |
 | all bands taken out of the mix: the output glides to silence (-240 dB), band 9 still plays on its send (-37 dB) | pass |
@@ -113,7 +113,7 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | a level wobbling 3 dB around the threshold opens the gate once, not ten times (1) | pass |
 | as triggers: one pulse of 1 ms each time the band gets loud (2 pulses, 1.00 ms each) | pass |
 | a level or a threshold that is not a number leaves every gate low | pass |
-| 1.15% of one core at 48 kHz on this machine | pass |
+| 1.53% of one core at 48 kHz on this machine | pass |
 
 ## Link
 
@@ -143,11 +143,11 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| nothing patched: linked, and the bank plays as it does without it | peak 1.51, L -8 dB, R -8 dB, loudest second -8 dB | pass |
+| nothing patched: linked, and the bank plays as it does without it | peak 1.47, L -8 dB, R -8 dB, loudest second -8 dB | pass |
 | all sixteen bands out through SENDS and back into RETURNS on one cable: the same sound | -0.05 dB against nothing patched | pass |
 | silence into RETURNS replaces every band: silence out | L -118 dB, R -118 dB | pass |
-| the same with RETURN at zero: the bands themselves stay | -0.10 dB against nothing patched | pass |
-| fifteen bands cut, band 9 through its own send and return jacks: one band is left | -15.9 dB against all sixteen | pass |
+| the same with RETURN at zero: the bands themselves stay | +0.00 dB against nothing patched | pass |
+| fifteen bands cut, band 9 through its own send and return jacks: one band is left | -15.5 dB against all sixteen | pass |
 | every band cut: the mix is silent | L -120 dB, R -120 dB | pass |
 | GATES into the mutes of Bands, threshold under the noise: every gate is high and mutes its band | bands 1, 2, 4 and 9 x0, x0, x0, x0 | pass |
 | the same with the threshold above the noise: no gate, no mute | bands 1, 2, 4 and 9 x1, x1, x1, x1 | pass |
@@ -157,18 +157,18 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| all bands hard left: the right channel is silent | peak 1.75, L -5 dB, R -120 dB, loudest second -5 dB | pass |
-| Pan bypassed: the core's own stereo spread is back | peak 1.46, L -8 dB, R -8 dB, loudest second -8 dB | pass |
+| all bands hard left: the right channel is silent | peak 1.74, L -5 dB, R -120 dB, loudest second -5 dB | pass |
+| Pan bypassed: the core's own stereo spread is back | peak 1.50, L -8 dB, R -8 dB, loudest second -8 dB | pass |
 
 ## Example patches
 
 | Check | Measured | Result |
 |---|---|---|
 | 01 Fifths arpeggio | linked, panned, the sequencer opens and closes band 5, peak 1.35, L -9 dB, R -9 dB, loudest second -8 dB | pass |
-| 02 Resonator rain | linked, panned, peak 1.67, L -36 dB, R -26 dB, loudest second -12 dB | pass |
+| 02 Resonator rain | linked, panned, peak 1.65, L -26 dB, R -25 dB, loudest second -12 dB | pass |
 | 03 Scanner drone | the core alone, peak 0.61, L -12 dB, R -12 dB, loudest second -12 dB | pass |
-| 04 Rhythm vocoder | both towers linked; bursts peak 1.34, L -36 dB, R -43 dB, loudest second -16 dB; vocoded chord peak 1.71, L -30 dB, R -34 dB, loudest second -10 dB | pass |
+| 04 Rhythm vocoder | both towers linked; bursts peak 1.28, L -37 dB, R -43 dB, loudest second -14 dB; vocoded chord peak 1.69, L -30 dB, R -35 dB, loudest second -8 dB | pass |
 | 05 Saw through the bank | an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, peak 1.23, L -4 dB, R -12 dB, loudest second -4 dB | pass |
-| 06 Wave through the chord | Mod and Pan linked, peak 1.35, L -9 dB, R -10 dB, loudest second -8 dB | pass |
-| 07 Sixteen envelopes | Mod linked, envelopes fired by the core, peak 1.48, L -13 dB, R -12 dB, loudest second -11 dB | pass |
-| 08 Gated chord | both towers linked; bursts peak 1.31, L -33 dB, R -33 dB, loudest second -16 dB; the chord, its bands fully open or shut by the gates, peak 1.31, L -22 dB, R -21 dB, loudest second -12 dB | pass |
+| 06 Wave through the chord | Mod and Pan linked, peak 1.36, L -9 dB, R -10 dB, loudest second -8 dB | pass |
+| 07 Sixteen envelopes | Mod linked, envelopes fired by the core, peak 1.70, L -13 dB, R -12 dB, loudest second -10 dB | pass |
+| 08 Gated chord | both towers linked; bursts peak 1.28, L -31 dB, R -39 dB, loudest second -16 dB; the chord, its bands fully open or shut by the gates, peak 1.31, L -20 dB, R -27 dB, loudest second -12 dB | pass |

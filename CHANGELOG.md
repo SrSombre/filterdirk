@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.2.1
+
+- The plugin is now called dirk.works (slug `dirkworks`), after the brand, so that it can hold other modules later. The modules keep their names. A patch saved with 2.2.0 or older does not find its modules: open the `.vcv` file in a text editor and change `"plugin": "Filterdirk"` to `"plugin": "dirkworks"`.
+
 ## 2.2.0
 
 - **Filterdirk I/O**: every band on its own jacks. Sixteen sends, sixteen returns that take a band's place in the core's mix, and sixteen gates that go high while the input is loud in that band, with a threshold and a gate or trigger mode. A button per band takes it out of the mix while its send keeps playing. Polyphonic jacks for all sends, returns and gates.
