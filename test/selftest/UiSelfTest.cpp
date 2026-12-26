@@ -6,6 +6,7 @@
 #include "Filterdirk.hpp"
 #include "FilterdirkBands.hpp"
 #include "FilterdirkIO.hpp"
+#include "Weft.hpp"
 #include "FilterdirkMod.hpp"
 #include "FilterdirkPan.hpp"
 #include "FilterdirkSeq.hpp"
@@ -15,7 +16,7 @@ namespace {
 
 struct UiTest {
     std::string outputFolder;
-    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr, *mod = nullptr, *io = nullptr;
+    ModuleWidget *core = nullptr, *bands = nullptr, *seq = nullptr, *pan = nullptr, *mod = nullptr, *io = nullptr, *weft = nullptr;
 
     struct Step {
         int framesAfter;   // frames to wait before the next step
@@ -186,10 +187,20 @@ struct UiTest {
             INFO("UITEST io: cut 4 = %.0f (expected 1), threshold 0.54 > %.2f (60 px up), gates as %.0f (expected 1)",
                  param(io, FilterdirkIO::CUT_PARAMS + 3), param(io, FilterdirkIO::THRESHOLD_PARAM), param(io, FilterdirkIO::GATE_MODE_PARAM));
         });
+        // Weft: each channel its own modulo, a higher modulo, gates become triggers.
+        then(15, [this]() {
+            click(centreOf(weft, Weft::EACH_PARAM));
+            dragBy(centreOf(weft, Weft::MODULO_PARAM), -60.f);
+            click(centreOf(weft, Weft::GATE_MODE_PARAM));
+        });
         then(5, [this]() {
-            INFO("UITEST link: bands %s, seq %s, pan %s, mod %s, io %s", linked(bands) ? "linked" : "NOT linked",
+            INFO("UITEST weft: each %.0f (expected 1), modulo 8 > %.0f (60 px up), triggers %.0f (expected 1)", param(weft, Weft::EACH_PARAM),
+                 param(weft, Weft::MODULO_PARAM), param(weft, Weft::GATE_MODE_PARAM));
+        });
+        then(5, [this]() {
+            INFO("UITEST link: bands %s, seq %s, pan %s, mod %s, io %s, weft %s", linked(bands) ? "linked" : "NOT linked",
                  linked(seq) ? "linked" : "NOT linked", linked(pan) ? "linked" : "NOT linked", linked(mod) ? "linked" : "NOT linked",
-                 linked(io) ? "linked" : "NOT linked");
+                 linked(io) ? "linked" : "NOT linked", linked(weft) ? "linked" : "NOT linked");
         });
         // A faster LFO so the sequence moves while the picture is taken.
         then(150, [this]() { dragBy(centreOf(core, Filterdirk::LFO_RATE_PARAM), -160.f); });
@@ -219,8 +230,9 @@ struct UiTest {
             if (w->module->model == modelFilterdirkPan) pan = w;
             if (w->module->model == modelFilterdirkMod) mod = w;
             if (w->module->model == modelFilterdirkIO) io = w;
+            if (w->module->model == modelWeft) weft = w;
         }
-        return core && bands && seq && pan && mod && io;
+        return core && bands && seq && pan && mod && io && weft;
     }
 
     void frame(ModuleWidget* caller) {

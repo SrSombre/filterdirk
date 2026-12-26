@@ -1,6 +1,6 @@
 # Filterdirk manual
 
-For Filterdirk 2.2. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
+For version 2.3. The same text with sound and patches is at [dirk.works/filterdirk](https://dirk.works/filterdirk).
 
 Filterdirk splits sound into sixteen four-pole bands between 62 Hz and 10.5 kHz and lets you decide, per band and per moment, how much comes through. The bands sit on B and E in every octave, so everything that rings, oscillates or gets plucked is in tune with everything else. Used on its own signal it is a filter bank you can sweep, draw and morph. With a second signal on the carrier input it is a vocoder.
 
@@ -12,7 +12,7 @@ The modules share one idea: **a band's level is the product of everything that t
 2. Cable **L** and **R** to inputs 1 and 2 of Audio.
 3. Set **CARRIER** to **OSC** or **NSE**: the module makes sound by itself. Or leave it on **EXT** and patch any sound into **IN**. On EXT with nothing in IN it stays silent.
 
-The plugin comes with eight example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then dirkworks). All but the fifth need nothing but Filterdirk; the fifth takes its sound from an oscillator of VCV's free Fundamental plugin. In every one you still choose your own device in Audio.
+The plugin comes with ten example patches that do this for you. They are in the `patches` folder of the plugin (in Rack: Help, Open user folder, then the plugins folder, then dirkworks). The fifth and the tenth use modules of VCV's free Fundamental plugin; the others need nothing else. In every one you still choose your own device in Audio.
 
 ## Filterdirk (the core)
 
@@ -173,6 +173,44 @@ Two things to know:
 
 Ideas: GATES into LEVEL CV of Bands is a gate per band, so only the loud parts of a spectrum pass. A single GATE into a drum module makes a kick or a hi-hat in your input play something else. SENDS into the RETURNS of a second tower puts one sound's bands in another core's stereo picture.
 
+## Weft
+
+A pattern generator. It is not a Filterdirk module by name, but it is part of the family: next to a Filterdirk core its sixteen channels open and close the sixteen bands, without cables. Without a core it gives sixteen gates and sixteen stepped voltages for anything else in your rack.
+
+One count runs on a clock. Every channel takes what a line of arithmetic leaves over:
+
+    value = (SLANT x channel + SPEED x tick + SHIFT) % MODULO
+
+The percent sign is how programmers write the modulo: what is left over after dividing. 14 % 4 is 2. The same line stands in the header of the panel.
+
+A channel is open while its value is below WIDTH. SLANT alone gives stripes across the channels that stand still. SPEED alone makes all sixteen pulse together. Both give diagonals, and other numbers give weaves. The screen shows it: sixteen channels across, the tick of now at the bottom and the eleven before it above. The bars under it are the values of now. The screen is worked out from the knobs, so turning one redraws all of it, also while the clock stands still. At the right, under the bars, it says after how many ticks the pattern repeats. On NOTES that is the melody, which takes longer to repeat than the gates.
+
+| Per channel | |
+|---|---|
+| **Own modulo** | How far this channel's modulo lies from MODULO, up to 7 fewer or more. It counts only while the switch is on EACH. A modulo stays between 2 and 16, so near the ends of MODULO part of the knob does nothing; its tooltip says what the channel counts to. |
+| **Gate** | High while the channel is open. |
+
+| For all channels | |
+|---|---|
+| **SLANT** | Added per channel, 0 to 15. At 0 every channel does the same. |
+| **SPEED** | Added per tick, -8 to 8. In the middle the pattern stands still; to the left it runs the other way. Turned while the clock runs, the pattern goes on from where it is. |
+| **MODULO** | What the count runs up to, 2 to 16. The count itself does not change when you turn it: the same count is read against the new modulo, so the pattern lands on another place. That place is always the same for the same count, which keeps a modulated MODULO repeatable and two Wefts on one clock together; RESET lines everything up at tick 0. A slant that shares no divisor with the modulo (3 with 16, 3 with 7) visits every value before it repeats. |
+| **EACH / ONE** | **ONE**: all channels count to MODULO. **EACH**: every channel counts to MODULO plus its own knob, so channels of different length drift against each other and meet again much later: channels counting to 3, 4 and 5 after 60 ticks, and it can run into the thousands. |
+| **SHIFT** | Moves the whole pattern, 0 to 15. With a control voltage it goes round and round. |
+| **WIDTH** | How much of every cycle is open, as a share of the modulo: at a quarter, 2 values of 8. At zero everything is shut, at full everything is open. |
+| **Jack and small knob under a knob** | Control voltage for SLANT, SPEED, MODULO, SHIFT and WIDTH, and how far it reaches. With the small knob fully right, ten volts cross the whole range of the knob above it (for SPEED, 5 V reaches from the middle to an end); in the middle the voltage does nothing; to the left it works the other way round. |
+| **TRIGGER / GATE** | **GATE**: an output is high for as long as its channel is open. **TRIGGER**: a pulse of 1 ms on every tick a channel is open, so two open ticks in a row are two notes. The bands of a linked Filterdirk always follow the gates. |
+| **DEPTH** | How deep the pattern reaches into the bands of Filterdirk. At zero the bands are left alone; the outputs keep working. |
+| **CLOCK** | One tick per pulse. Without a cable, and next to a core, the core's clock does that: its CLK input, or one pulse per LFO cycle of the core. On its own Weft needs a clock here. |
+| **RESET** | Back to tick 0. |
+| **GATES** | Polyphonic, the sixteen gates. |
+| **VALUES** | Polyphonic, the sixteen values. A melody that belongs to the rhythm of the gates, because both come from the same count. |
+| **NOTES / VOLTS** | What VALUES gives. **VOLTS**: the value itself, 0 to 10 V in steps, 0 V for the first value and 10 V for the last. **NOTES**: pitches at 1 V per octave, and here it is not the value that counts but how often the count has come round. The note holds while the value climbs and moves on by one each time the value starts again, so a channel that opens once per round plays the next note every time it opens, and starts again after as many notes as the modulo. Note 1 is the pitch of band 1 of Filterdirk, note 2 that of band 2, and so on: the bands of the core it is linked to, or of a Filterdirk in its usual tuning (B and E in every octave) when it stands alone. Into the pitch input of an oscillator it plays melodies that always fit the filter bank. The notes climb by fourths and fifths, so with a modulo above 8 they get high: note 12 is 2.6 kHz. Keep MODULO at 8 or below for a melody, or tune the oscillator down. |
+
+Without Filterdirk: patch a clock into CLOCK, GATES into the gate input of an envelope and VALUES, on NOTES, into the pitch input of an oscillator. One polyphonic cable each plays sixteen voices; example patch 10 is exactly this.
+
+Tip: GATES into the polyphonic TRIGS input of Seq gives the pattern an envelope per band; turn DEPTH of Weft to zero then, so that only Seq shapes the bands. VALUES, on VOLTS, into LEVEL CV of Bands gives every band a level in steps instead of on and off.
+
 ## How to read the panels
 
 The same on every dirk.works module:
@@ -187,7 +225,7 @@ One exception: on the core's display and morph pad the four shapes are amber, re
 
 ## Placing satellites
 
-All six modules are 34 HP wide, so they line up when stacked.
+All seven modules are 34 HP wide, so they line up when stacked.
 
 A satellite works for a core when it stands
 

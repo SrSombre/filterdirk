@@ -14,3 +14,4 @@ extern Model* modelFilterdirkSeq;
 extern Model* modelFilterdirkPan;
 extern Model* modelFilterdirkMod;
 extern Model* modelFilterdirkIO;
+extern Model* modelWeft;

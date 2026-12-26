@@ -4,7 +4,7 @@
 
 Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that you sweep, draw, morph and freeze. Feed it a second sound and it is a vocoder. Give it nothing at all and it still makes music from its own oscillator bank. Around the core stand satellites of the same width that put every band under your hands.
 
-<img src="docs/images/tower.png" alt="The six modules stacked: Filterdirk, Bands, Seq, Pan, Mod and I/O" width="420">
+<img src="docs/images/tower.png" alt="The six Filterdirk modules stacked: Filterdirk, Bands, Seq, Pan, Mod and I/O" width="420">
 
 | Module | What it does |
 |---|---|
@@ -15,7 +15,11 @@ Sixteen bands between 62 Hz and 10.5 kHz, tuned to B and E in every octave, that
 | **Filterdirk Mod** | Sixteen LFOs or attack/decay envelopes, one per band, that can run as a chain and modulate each other. Works on its own too: sixteen inputs, sixteen outputs. |
 | **Filterdirk I/O** | Every band on its own jacks: sixteen sends, sixteen returns that take a band's place in the mix, and sixteen gates that go high while the input is loud in that band. |
 
-All six are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
+| **Weft** | A pattern generator: one count and a line of modulo arithmetic give sixteen gates and stepped voltages, as stripes, diagonals and weaves. Opens and closes the bands without cables, and works on its own. |
+
+**Install**: in Rack, open the Library and search for the brand dirk.works, or go to [library.vcvrack.com/dirkworks](https://library.vcvrack.com/dirkworks) and subscribe. The plugin is called dirk.works; these modules are in it.
+
+All seven are 34 HP. Satellites link to the core without cables, beside it or stacked under it, in any mix.
 
 Every control is described in the [manual](MANUAL.md). The same manual, with sound and patches, lives at [dirk.works/filterdirk](https://dirk.works/filterdirk). There you can also play the instrument in your browser, on music by [Nachtvorst](https://www.instagram.com/nachtvorstmusic/).
 
@@ -30,7 +34,7 @@ Every control is described in the [manual](MANUAL.md). The same manual, with sou
 7. Add **Seq**, click a few step buttons, set CARRIER to OSC: the bands play an arpeggio over fifths and octaves.
 8. Add **Pan** and turn SCATTER up: every band starts to drift on its own.
 
-No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself. Or open one of the [example patches](patches/). All but the fifth use only Filterdirk and Rack's Audio module; the fifth adds an oscillator from VCV's free Fundamental plugin.
+No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself. Or open one of the [example patches](patches/). The fifth and the tenth also use modules of VCV's free Fundamental plugin; the others need only this plugin and Rack's Audio module.
 
 | Patch | What you hear |
 |---|---|
@@ -42,6 +46,8 @@ No sound source at hand? Set CARRIER to OSC or NSE and the core plays by itself.
 | 06 Wave through the chord | Mod as sixteen LFOs: a wave runs up through the oscillator bank and never quite repeats. |
 | 07 Sixteen envelopes | Mod as sixteen envelopes, fired by the core's LFO, every band ringing longer than the one below. |
 | 08 Gated chord | I/O as a gate per band: noise bursts from one tower switch the notes of a chord in the other hard on and off. |
+| 09 Weave | Weft under the oscillator bank: a weave of open and shut notes that the core's LFO steps through. |
+| 10 Weft alone | Weft with no Filterdirk at all: an LFO clocks it, and its notes and gates play sixteen voices of VCV's Fundamental. |
 
 ## Reading a panel
 
@@ -56,7 +62,7 @@ On the core's display and pad the four shapes also borrow red, violet and white,
 
 ## Measured, not only listened to
 
-Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 133 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
+Nothing here was tuned by ear alone. `python3 test/verify.py` runs every check and writes [docs/VERIFICATION.md](docs/VERIFICATION.md): 160 checks, from the response of the filter bank to the mouse dragging a fader in a running Rack.
 
 | | |
 |---|---|
@@ -78,7 +84,7 @@ What is measured where:
 
 | Tool | Covers |
 |---|---|
-| `make test` | 105 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer, the pan logic, the modulators, and the sends, returns and gates. Needs only a C++ compiler. |
+| `make test` | 118 unit checks of everything under `src/dsp`: the filter bank, the vocoder on a synthetic voice, the sequencer, the pan logic, the modulators, the sends, returns and gates, and the patterns of Weft. Needs only a C++ compiler. |
 | `test/verify.py` | The unit checks plus the plugin inside a running Rack: the link between the modules, the panels played through Rack's own mouse-event path, two cores side by side, Mod and I/O linked and through cables, pan, and every example patch. macOS only. |
 
 ## Known limits
@@ -110,12 +116,13 @@ src/dsp/                  plain C++11, no Rack: this is the instrument
     PanPattern.hpp            what Pan does
     BandModulator.hpp         what Mod does
     BandGates.hpp             the gates of I/O
+    ModuloPattern.hpp         what Weft does
 src/CoreLink.hpp          how core and satellites find and talk to each other
 src/Conventions.hpp       voltages, thresholds and the control rate, the same everywhere
 src/Satellite.hpp         base for every satellite, with "how to add one" at the top
 src/ui.hpp, Layout.hpp    the house style: colours, typefaces, where things sit
-src/Filterdirk*.hpp       one module each: knobs, jacks, patch storage
-src/Filterdirk*.cpp       one panel each
+src/Filterdirk*.hpp, Weft.hpp   one module each: knobs, jacks, patch storage
+src/Filterdirk*.cpp, Weft.cpp   one panel each
 tools/                    generators for the panel artwork, presets and patches
 test/                     unit tests, analysis, the in-Rack verification
 ```

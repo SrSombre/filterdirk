@@ -5,6 +5,7 @@
 #include "../src/dsp/BandModulator.hpp"
 #include "../src/dsp/BandSequencer.hpp"
 #include "../src/dsp/FilterBankEngine.hpp"
+#include "../src/dsp/ModuloPattern.hpp"
 #include "../src/dsp/PanPattern.hpp"
 #include <chrono>
 #include <cstdarg>
@@ -1125,6 +1126,189 @@ void testSendsAndReturns() {
     check(finite, "a return or a mix that is not a number never reaches the output");
 }
 
+// Which channels are open at a tick, as sixteen bits.
+static uint32_t openChannels(const PatternSettings& s, int64_t tick) {
+    uint32_t bits = 0;
+    for (int c = 0; c < NUM_BANDS; c++)
+        if (patternOpen(s, c, tick)) bits |= 1u << c;
+    return bits;
+}
+
+void testPattern() {
+    section("Pattern: one count, sixteen channels");
+    PatternSettings comb;
+    comb.slant = 1, comb.speed = 0, comb.modulo = 4, comb.width = 0.25f;
+    check(openChannels(comb, 0) == 0x1111u && openChannels(comb, 5) == 0x1111u,
+          "slant alone: every fourth channel open, and it stands still (channels %04x)", openChannels(comb, 0));
+
+    PatternSettings pulse = comb;
+    pulse.slant = 0, pulse.speed = 1;
+    bool together = true;
+    for (int t = 0; t < 32; t++) together = together && openChannels(pulse, t) == (t % 4 == 0 ? 0xffffu : 0u);
+    check(together, "speed alone: all sixteen open together on every fourth tick, shut in between");
+
+    PatternSettings diagonal;
+    diagonal.slant = 1, diagonal.speed = -1, diagonal.modulo = 16, diagonal.width = 1.f / 16.f;
+    bool forward = true, backward = true;
+    for (int t = 0; t < 40; t++) forward = forward && openChannels(diagonal, t) == 1u << (t % 16);
+    diagonal.speed = 1;
+    for (int t = 0; t < 40; t++) backward = backward && openChannels(diagonal, t) == 1u << ((16 - t % 16) % 16);
+    check(forward && backward, "slant and speed: one open channel walks across, a step per tick, and the other way with speed the other way");
+
+    PatternSettings weave;
+    weave.slant = 3, weave.speed = 0, weave.modulo = 16;
+    uint32_t seen = 0;
+    for (int c = 0; c < NUM_BANDS; c++) seen |= 1u << patternValue(weave, c, 7);
+    check(seen == 0xffffu, "a slant that shares no divisor with the modulo gives every value once over the channels");
+
+    PatternSettings own;
+    own.slant = 0, own.speed = 1, own.modulo = 4, own.width = 0.01f + 1.f / 4.f, own.each = true;
+    own.trim[1] = -1;   // channel 2 counts to 3
+    int both = 0, first = 0, second = 0;
+    for (int t = 0; t < 120; t++) {
+        bool a = patternOpen(own, 0, t), b = patternOpen(own, 1, t);
+        first += a, second += b, both += a && b;
+    }
+    own.each = false;
+    int unison = 0;
+    for (int t = 0; t < 120; t++) unison += patternOpen(own, 0, t) && patternOpen(own, 1, t);
+    check(first == 30 && second == 40 && both == 10 && unison == 30,
+          "each its own modulo: a channel counting to 4 and one counting to 3 meet every 12 ticks (%d times in 120), with ONE they move together (%d)",
+          both, unison);
+
+    PatternSettings edge;
+    edge.each = true, edge.trim[0] = 7, edge.trim[1] = -7;
+    edge.modulo = 16;
+    bool clamped = patternModulo(edge, 0) == 16 && patternModulo(edge, 1) == 9;
+    edge.modulo = 2;
+    clamped = clamped && patternModulo(edge, 1) == 2 && patternModulo(edge, 0) == 9;
+    PatternSettings wide;
+    wide.width = 1.f;
+    PatternSettings shut;
+    shut.width = 0.f;
+    PatternSettings broken;
+    broken.width = NAN;
+    PatternSettings back;
+    back.speed = -8, back.shift = -1000, back.slant = 15, back.modulo = 7;
+    bool inRange = true;
+    for (int t = -50; t < 50; t++)
+        for (int c = 0; c < NUM_BANDS; c++) inRange = inRange && patternValue(back, c, t) >= 0 && patternValue(back, c, t) < 7;
+    check(clamped && openChannels(wide, 3) == 0xffffu && openChannels(shut, 3) == 0u && openChannels(broken, 3) == 0u && inRange,
+          "the ends: a modulo stays between 2 and 16, width at 0 shuts all and at 1 opens all, a width that is not a number shuts all, "
+          "counting backwards stays in range");
+
+    PatternSettings steps;
+    steps.slant = 1, steps.speed = 0, steps.modulo = 5;
+    check(patternLevel(steps, 0, 0) == 0.f && std::fabs(patternLevel(steps, 1, 0) - 0.25f) < 1e-6f && patternLevel(steps, 4, 0) == 1.f &&
+              patternLevel(steps, 5, 0) == 0.f,
+          "the value as a voltage: a modulo of 5 gives five steps, 0, 0.25 .. 1, then round again");
+    PatternSettings share;
+    share.width = 0.25f;
+    share.modulo = 8;
+    int ofEight = patternOpenCount(share, 0);
+    share.modulo = 7;
+    int ofSeven = patternOpenCount(share, 0);
+    share.modulo = 2;
+    check(ofEight == 2 && ofSeven == 2 && patternOpenCount(share, 0) == 1,
+          "width is a share: a quarter opens 2 of 8, 2 of 7 and 1 of 2 (%d, %d, %d)", ofEight, ofSeven, patternOpenCount(share, 0));
+
+    // When is the pattern back where it was? Counted, and compared with what patternPeriod says.
+    auto counted = [](const PatternSettings& s) {
+        for (int64_t period = 1; period <= 1000; period++) {
+            bool same = true;
+            for (int64_t t = 0; t < 40 && same; t++)
+                for (int c = 0; c < NUM_BANDS && same; c++) same = patternValue(s, c, t) == patternValue(s, c, t + period);
+            if (same) return period;
+        }
+        return (int64_t)-1;
+    };
+    PatternSettings still, eight, shared, drift;
+    still.speed = 0;
+    eight.speed = 3, eight.modulo = 8;
+    shared.speed = 6, shared.modulo = 8;
+    drift.speed = 1, drift.modulo = 4, drift.each = true, drift.trim[1] = -1, drift.trim[2] = 1;
+    check(patternPeriod(still) == 1 && patternPeriod(eight) == 8 && patternPeriod(shared) == 4 && patternPeriod(drift) == 60 &&
+              counted(still) == 1 && counted(eight) == 8 && counted(shared) == 4 && counted(drift) == 60,
+          "how long until it repeats: 1 tick standing still, 8 for speed 3 in 8, 4 for speed 6 in 8, and 60 for channels counting to 3, 4 and 5 "
+          "(counted: %lld, %lld, %lld, %lld)",
+          (long long)counted(still), (long long)counted(eight), (long long)counted(shared), (long long)counted(drift));
+    auto countedNotes = [](const PatternSettings& s) {
+        for (int64_t period = 1; period <= 1000; period++) {
+            bool same = true;
+            for (int64_t t = 0; t < 300 && same; t++)
+                for (int c = 0; c < NUM_BANDS && same; c++) same = patternRound(s, c, t) == patternRound(s, c, t + period);
+            if (same) return period;
+        }
+        return (int64_t)-1;
+    };
+    PatternSettings whole;
+    whole.speed = 8, whole.modulo = 8;
+    check(patternPeriod(eight, true) == 64 && countedNotes(eight) == 64 && patternPeriod(whole) == 1 && patternPeriod(whole, true) == 8 &&
+              countedNotes(whole) == 8,
+          "the notes take longer to repeat than the gates: 64 ticks for speed 3 in 8, and at speed 8 in 8 the gates stand still while the notes "
+          "repeat every %lld (counted: %lld and %lld)",
+          (long long)patternPeriod(whole, true), (long long)countedNotes(eight), (long long)countedNotes(whole));
+
+    // A channel that opens once per round of four: which note does it have each time it opens?
+    PatternSettings rounds;
+    rounds.slant = 0, rounds.speed = 1, rounds.modulo = 4, rounds.width = 0.25f;
+    int notesAtOpening[6], openings = 0;
+    bool steady = true;
+    for (int t = 0; t < 24; t++) {
+        if (patternOpen(rounds, 0, t) && openings < 6) notesAtOpening[openings++] = patternRound(rounds, 0, t);
+        steady = steady && patternRound(rounds, 0, t) == patternRound(rounds, 0, t - t % 4);
+    }
+    // The other way, and two values wide: the note must still change on the tick the channel opens, not when it shuts.
+    PatternSettings down;
+    down.slant = 0, down.speed = -1, down.modulo = 8, down.width = 0.25f;
+    bool downwards = true;
+    int downNotes[4], downOpenings = 0;
+    for (int t = 1; t < 40; t++) {
+        bool opens = patternOpen(down, 0, t) && !patternOpen(down, 0, t - 1);
+        bool changes = patternRound(down, 0, t) != patternRound(down, 0, t - 1);
+        downwards = downwards && opens == changes;
+        if (opens && downOpenings < 4) downNotes[downOpenings++] = patternRound(down, 0, t);
+    }
+    downwards = downwards && downOpenings == 4 && downNotes[1] == (downNotes[0] + 7) % 8 && downNotes[2] == (downNotes[1] + 7) % 8;
+    PatternSettings up = down;
+    up.speed = 1;
+    for (int t = 1; t < 40; t++)
+        downwards = downwards && (patternOpen(up, 0, t) && !patternOpen(up, 0, t - 1)) == (patternRound(up, 0, t) != patternRound(up, 0, t - 1));
+    check(openings == 6 && notesAtOpening[0] == 0 && notesAtOpening[1] == 1 && notesAtOpening[2] == 2 && notesAtOpening[3] == 3 &&
+              notesAtOpening[4] == 0 && steady && downwards,
+          "the note is the round: a channel that opens every fourth tick plays note %d, %d, %d, %d and starts again, the note holds through "
+          "the round; two values wide, up or down, the note changes on the tick the channel opens and never while it sounds",
+          notesAtOpening[0], notesAtOpening[1], notesAtOpening[2], notesAtOpening[3]);
+
+    // Played: SPEED turned while the clock runs. The pattern goes on from where it is.
+    PatternSettings played;
+    played.slant = 0, played.speed = 1, played.modulo = 8;
+    PatternCounter counter;
+    for (int t = 0; t < 1003; t++) counter.advance(played.speed);
+    int before = patternValueAt(played, 0, counter.steps);
+    played.speed = -1;
+    counter.advance(played.speed);
+    int afterBack = patternValueAt(played, 0, counter.steps);
+    played.speed = 3;
+    counter.advance(played.speed);
+    int onward = patternValueAt(played, 0, counter.steps);
+    played.speed = 0;
+    counter.advance(played.speed);
+    int held = patternValueAt(played, 0, counter.steps);
+    counter.reset();
+    check(before == 3 && afterBack == 2 && onward == 5 && held == 5 && counter.ticks == 0 && patternValueAt(played, 0, counter.steps) == 0,
+          "SPEED turned while it runs: after 1003 ticks the value is %d, one tick back gives %d, a tick at speed 3 gives %d, speed 0 holds %d, "
+          "and a reset starts at 0",
+          before, afterBack, onward, held);
+
+    float bands[NUM_BANDS];
+    bandFrequencies(Tuning::Fifths, bands);
+    check(std::fabs(pitchVolts(MIDDLE_C_HZ)) < 1e-6f && std::fabs(pitchVolts(2.f * MIDDLE_C_HZ) - 1.f) < 1e-6f && pitchVolts(0.f) == 0.f &&
+              std::fabs(pitchVolts(bands[2]) - pitchVolts(bands[0]) - 1.f) < 0.01f,
+          "as notes: middle C is 0 V, an octave up 1 V, band 1 of Filterdirk %.2f V and band 3 an octave above it (%.2f V)",
+          pitchVolts(bands[0]), pitchVolts(bands[2]));
+}
+
 void testGates() {
     section("Gates: which bands are loud");
     check(std::fabs(gateThresholdDb(0.f) + 40.f) < 0.01f && std::fabs(gateThresholdDb(1.f) - 12.f) < 0.01f &&
@@ -1214,6 +1398,7 @@ int main() {
     testModulator();
     testSendsAndReturns();
     testGates();
+    testPattern();
     testCost();
     std::printf(failures ? "\n%d check(s) FAILED\n" : "\nAll checks passed\n", failures);
     return failures ? 1 : 0;

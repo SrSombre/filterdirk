@@ -15,6 +15,7 @@ background and makes no sound.
     python3 test/verify.py
 """
 import json
+import math
 import os
 import platform
 import re
@@ -32,6 +33,10 @@ INSTALLED_PLUGINS = os.path.expanduser(os.path.join("~/Library/Application Suppo
 SELFTEST_LINE = re.compile(
     r"FD_SELFTEST core (\d+) linked=(\d) g0=([\d.]+) g1=([\d.]+) g3=([\d.]+) g4=\[([\d.]+)\.\.([\d.]+)\] "
     r"g8=([\d.]+) peak=([\d.]+) rmsL=(-?[\d.]+) rmsR=(-?[\d.]+) pan=(\d)")
+WEFT_LINE = re.compile(
+    r"FD_SELFTEST weft (\d+) linked=(\d) tick=(-?\d+) highest=(-?\d+) gates=([0-9a-f]+) rises=(\d+) high_ms=([\d.]+) "
+    r"v1=(-?[\d.]+) v2=(-?[\d.]+) v3=(-?[\d.]+) v15=(-?[\d.]+) v16=(-?[\d.]+)")
+wefts = {}   # what every Weft of the last run reported, a list of reports per module, one a second
 FACT_NAMES = ("linked", "gain1", "gain2", "gain4", "envelope5_min", "envelope5_max", "gain9", "peak", "left_db", "right_db", "pan")
 
 results = []   # (group, what, measured, passed)
@@ -68,6 +73,7 @@ def rack_user_folder(patch_path):
 def read_log(user):
     """The last self-test line of every core, the panel test's lines, and anything that looks like trouble."""
     cores, panel, problems = {}, [], []
+    wefts.clear()
     log = os.path.join(user, "log.txt")
     if not os.path.exists(log):
         return cores, panel, ["Rack wrote no log"]
@@ -87,6 +93,12 @@ def read_log(user):
                 now["envelope5_max"] = max(now["envelope5_max"], before["envelope5_max"])
                 now["peak"] = max(now["peak"], before["peak"])
             cores[int(match.group(1))] = now
+        weft = WEFT_LINE.search(line)
+        if weft:
+            g = weft.groups()
+            wefts.setdefault(int(g[0]), []).append({
+                "linked": int(g[1]), "tick": int(g[2]), "highest": int(g[3]), "gates": int(g[4], 16), "rises": int(g[5]), "high_ms": float(g[6]),
+                "v1": float(g[7]), "v2": float(g[8]), "v3": float(g[9]), "v15": float(g[10]), "v16": float(g[11])})
         if "UITEST" in line:
             panel.append(line.split("UITEST", 1)[1].strip())
         # Signal 15 is this script closing Rack, not a crash.
@@ -170,7 +182,7 @@ def check_link():
 
 def check_panels():
     print("3. Panels, played with the mouse")
-    expected = ("bands linked, seq linked, pan linked, mod linked, io linked", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50",
+    expected = ("bands linked, seq linked, pan linked, mod linked, io linked, weft linked", "each 1 ", "triggers 1 ", "seq modes: 0000000001211000 ", "mute 5 = 1", "X 0.50 Y 0.50",
                 "carrier 1", "after two clicks: 2", "channel 3 mode 1 ", "FM 5 = 1 ", "chain 1 ", "cut 4 = 1 ", "gates as 1 ")
     for layout in ("row", "stack", "mixed"):
         _, panel, problems = run_panel_test(layout)
@@ -179,14 +191,16 @@ def check_panels():
         pan = re.search(r"band 1 knob -0.50 > (-?[\d.]+)", text)
         knob = re.search(r"its knob 0.50 > ([\d.]+)", text)
         threshold = re.search(r"threshold 0.54 > ([\d.]+)", text)
+        modulo = re.search(r"modulo 8 > (\d+)", text)
         ok = all(e in text for e in expected) and fader and float(fader.group(1)) < 0.5 and pan and float(pan.group(1)) > -0.2 \
-            and knob and float(knob.group(1)) > 0.55 and threshold and float(threshold.group(1)) > 0.59
+            and knob and float(knob.group(1)) > 0.55 and threshold and float(threshold.group(1)) > 0.59 \
+            and modulo and int(modulo.group(1)) > 8
         missing = [e for e in expected if e not in text]
-        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut and threshold" % layout,
-               "all six linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px; Mod knob 0.50 to %s over 60 px; "
-               "I/O threshold 0.54 to %s over 60 px" % (
+        record("Panels", "arrangement '%s': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut, threshold and Weft" % layout,
+               "all seven linked; fader 0.71 to %s over 80 px; pan knob -0.50 to %s over 200 px; Mod knob 0.50 to %s over 60 px; "
+               "I/O threshold 0.54 to %s over 60 px; Weft modulo 8 to %s over 60 px" % (
                    fader.group(1) if fader else "?", pan.group(1) if pan else "?", knob.group(1) if knob else "?",
-                   threshold.group(1) if threshold else "?")
+                   threshold.group(1) if threshold else "?", modulo.group(1) if modulo else "?")
                if not missing else "missing: " + "; ".join(missing), ok and not problems)
 
 
@@ -270,8 +284,77 @@ def check_io():
     gates("io_gate_jack", "band 9's own gate jack into the mutes: one gate mutes all", 0)
 
 
+def check_weft():
+    print("7. Weft")
+    def bands(c):
+        return "bands 1, 2, 4 and 9 x%.0f, x%.0f, x%.0f, x%.0f" % (c["gain1"], c["gain2"], c["gain4"], c["gain9"]) if c else "no data"
+
+    def gains(name, what, expected, linked=1):
+        cores, _, problems = run_patch(name)
+        c = cores.get(1)
+        ok = c and c["linked"] == linked and [c["gain1"], c["gain2"], c["gain4"], c["gain9"]] == expected
+        record("Weft", what, bands(c), ok and not problems)
+
+    gains("weft_comb", "below a core, every fourth channel open and standing still: bands 1 and 9 play, 2 and 4 are shut", [1, 0, 0, 1])
+    gains("weft_each", "the same with EACH on and channel 2 counting to 6: band 2 opens as well", [1, 1, 0, 1])
+    gains("weft_cable", "standing apart, the comb through a cable from GATES into the mutes of Bands: the open channels mute", [0, 1, 1, 0])
+    level = lambda c: 0.5 * (c["left_db"] + c["right_db"])
+    cores, _, problems = run_patch("weft_open")
+    reference = cores.get(1)
+    record("Weft", "WIDTH at 1: every band open, the bank plays", facts(reference) if reference else "no data",
+           reference and reference["linked"] == 1 and reference["left_db"] > -30 and reference["gain1"] == 1 and not problems)
+    cores, _, problems = run_patch("weft_pulse")
+    c = cores.get(1)
+    change = level(c) - level(reference) if c and reference else None
+    record("Weft", "all sixteen open on every other tick of the core's LFO: the bank plays half the time",
+           "%+.1f dB against all open (-3 dB is half the power)" % change if change is not None else "no data",
+           change is not None and -6 < change < -1.5 and not problems)
+    cores, _, problems = run_patch("weft_depth")
+    c = cores.get(1)
+    record("Weft", "the comb with DEPTH at half: the shut bands are half open",
+           "bands 1, 2, 4 and 9 x%.2f, x%.2f, x%.2f, x%.2f" % (c["gain1"], c["gain2"], c["gain4"], c["gain9"]) if c else "no data",
+           c and [c["gain1"], c["gain2"], c["gain4"], c["gain9"]] == [1, 0.5, 0.5, 1] and not problems)
+
+    # From here on Weft stands alone and is read from its own output jacks, once a second.
+    def alone(name, what, passes, describe):
+        _, _, problems = run_patch(name)
+        reports = wefts.get(2, [])
+        try:
+            ok, measured = bool(len(reports) >= 3 and passes(reports)), describe(reports) if reports else "no data"
+        except (KeyError, IndexError, ZeroDivisionError):
+            ok, measured = False, "no data"
+        record("Weft by itself", what, measured, ok and not any(r["linked"] for r in reports) and not problems)
+
+    last = lambda reports: reports[-1]
+    alone("weft_alone_clock", "no core, a Mod at 8 Hz into CLOCK, outputs as triggers: 8 ticks a second, 8 pulses of 1 ms on gate 1",
+          lambda r: r[-1]["tick"] - r[-2]["tick"] == 8 and r[-1]["rises"] == 8 and abs(r[-1]["high_ms"] - 1.0) < 0.05,
+          lambda r: "%d ticks and %d pulses in the last second, %.2f ms each" % (r[-1]["tick"] - r[-2]["tick"], r[-1]["rises"], r[-1]["high_ms"]))
+    alone("weft_alone_reset", "the same clock with a 1 Hz reset: the count starts again every second",
+          lambda r: all(5 <= x["highest"] <= 8 for x in r[1:]),
+          lambda r: "highest tick reached in each second: " + ", ".join(str(x["highest"]) for x in r[1:]))
+    alone("weft_alone_cv", "a steady 10 V into MODULO with its amount at half: 8 becomes 15, read from VALUES",
+          lambda r: abs(last(r)["v2"] - 10 / 14) < 0.01 and abs(last(r)["v15"] - 10) < 0.01 and abs(last(r)["v16"]) < 0.01,
+          lambda r: "channel 2 at %.2f V (10/14 expected), channel 15 at %.1f V, channel 16 back at %.1f V" % (
+              last(r)["v2"], last(r)["v15"], last(r)["v16"]))
+    alone("weft_alone_cv_inverted", "the amount at minus a half: 8 becomes 1, held at the least of 2",
+          lambda r: [last(r)["v1"], last(r)["v2"], last(r)["v3"], last(r)["v16"]] == [0, 10, 0, 10],
+          lambda r: "channels 1, 2, 3 and 16 at %.0f, %.0f, %.0f and %.0f V" % (last(r)["v1"], last(r)["v2"], last(r)["v3"], last(r)["v16"]))
+    alone("weft_alone_width", "10 V into WIDTH with its amount fully the other way: a width of 1 becomes 0 and every gate is low",
+          lambda r: last(r)["gates"] == 0, lambda r: "gates %04x" % last(r)["gates"])
+    band_1, band_4 = math.log2(61.74 / 261.6256), math.log2(164.81 / 261.6256)   # B1 and E3, as pitch voltages
+    alone("weft_alone_notes", "NOTES, standing still with a modulo of 4: channels 1 to 3 play band 1 of Filterdirk, channels 15 and 16 band 4",
+          lambda r: all(abs(last(r)[v] - band_1) < 0.02 for v in ("v1", "v2", "v3")) and all(abs(last(r)[v] - band_4) < 0.02 for v in ("v15", "v16")),
+          lambda r: "channel 1 at %.2f V (B1 is %.2f), channel 16 at %.2f V (E3 is %.2f)" % (last(r)["v1"], band_1, last(r)["v16"], band_4))
+    cores, _, problems = run_patch("weft_alone_voice")
+    c, reports = cores.get(1), wefts.get(2, [])
+    ok = c and len(reports) >= 3 and reports[-1]["tick"] - reports[-2]["tick"] == 4 and 0.05 < c["peak"] < 1.9 and c["loudest_db"] > -40
+    record("Weft by itself", "the listening patch: an LFO of Fundamental clocks it, its notes and gates play sixteen voices, and sound arrives",
+           "%d ticks a second; into a core for measuring: %s" % (reports[-1]["tick"] - reports[-2]["tick"], facts(c)) if c and len(reports) >= 2
+           else "no data", ok and not problems)
+
+
 def check_patches():
-    print("7. Pan and the example patches, in a running Rack")
+    print("8. Pan and the example patches, in a running Rack")
     cores, _, problems = run_patch("pan_hard_left")
     c = cores.get(1)
     record("Pan", "all bands hard left: the right channel is silent", facts(c) if c else "no data",
@@ -306,6 +389,9 @@ def check_patches():
             lambda c: c[1]["linked"] and c[11]["linked"] and c[1]["peak"] > 0.05 and audible(c[11])
             and all(c[11][g] in (0, 1) for g in ("gain1", "gain2", "gain4", "gain9")),
             lambda c: "both towers linked; bursts " + facts(c[1]) + "; the chord, its bands fully open or shut by the gates, " + facts(c[11]))
+    example("09 Weave",
+            lambda c: c[1]["linked"] and c[1]["pan"] and audible(c[1]) and all(c[1][g] in (0, 1) for g in ("gain1", "gain2", "gain4", "gain9")),
+            lambda c: "Weft and Pan linked, the notes fully open or shut by the weave, " + facts(c[1]))
 
 
 def write_report():
@@ -352,6 +438,7 @@ def main():
         check_two_cores()
         check_mod()
         check_io()
+        check_weft()
         check_patches()
     finally:
         # Never leave a self-test binary behind for `make dist` to package.

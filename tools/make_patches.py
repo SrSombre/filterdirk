@@ -14,7 +14,7 @@ import json
 import math
 import os
 
-from module_ids import BANDS, CORE, IO, MOD, NUM_BANDS, PAN, ROOT, SEQ
+from module_ids import BANDS, CORE, IO, MOD, NUM_BANDS, PAN, ROOT, SEQ, WEFT
 
 CABLE_COLOR = "#ffa21f"
 PANEL_HP = 34
@@ -57,6 +57,63 @@ def saw_oscillator(module_id, column, row, semitones):
     """Fundamental's VCO, tuned in semitones from C4. Its SAW output is SAW_OUTPUT."""
     return {"id": module_id, "plugin": "Fundamental", "model": "VCO", "params": [{"id": VCO_FREQ_PARAM, "value": float(semitones)}],
             "pos": [column * PANEL_HP, row]}
+
+
+def fundamental(module_id, model, column, row, **values):
+    """A module of VCV's free Fundamental plugin, its params by number (as in Fundamental's source)."""
+    return {"id": module_id, "plugin": "Fundamental", "model": model, "params": [{"id": int(key[1:]), "value": float(value)}
+                                                                                 for key, value in values.items()],
+            "pos": [round(column), row]}
+
+
+# Jacks and knobs of Fundamental, numbered as in its source (src/LFO.cpp, VCO.cpp, VCF.cpp, ADSR.cpp, VCA-1.cpp, Sum.cpp).
+LFO_FREQ, LFO_SQUARE_OUT = "p2", 3
+VCO_PITCH_IN = 0
+VCF_FREQ, VCF_RES, VCF_FREQ_CV, VCF_FREQ_IN, VCF_IN, VCF_LOWPASS_OUT = "p0", "p2", "p3", 0, 3, 0
+ADSR_ATTACK, ADSR_DECAY, ADSR_SUSTAIN, ADSR_RELEASE, ADSR_GATE_IN, ADSR_OUT = "p0", "p1", "p2", "p3", 4, 0
+VCA_CV_IN, VCA_IN, VCA_OUT = 0, 1, 0
+SUM_LEVEL, SUM_IN, SUM_OUT = "p0", 0, 0
+
+
+def weft_voice(weft_id, first_column, first_cable, ticks_per_second_log2=2):
+    """Sixteen voices played by a Weft that stands alone: an LFO clocks it, its notes pitch a
+    polyphonic oscillator, its gates open an envelope per voice, and Sum brings them to one
+    cable. Returns the modules, the cables, and the id of the Sum module."""
+    lfo, vco, vcf, adsr, vca, total = 30, 31, 32, 33, 34, 35
+    columns = [first_column + 12 * i for i in range(6)]   # 12 HP apart: room for the widest of them
+    modules = [
+        fundamental(lfo, "LFO", columns[0], 1, **{LFO_FREQ: ticks_per_second_log2}),
+        fundamental(vco, "VCO", columns[1], 1),
+        fundamental(vcf, "VCF", columns[2], 1, **{VCF_FREQ: 0.55, VCF_RES: 0.25, VCF_FREQ_CV: 0.35}),
+        fundamental(adsr, "ADSR", columns[3], 1, **{ADSR_ATTACK: 0.05, ADSR_DECAY: 0.5, ADSR_SUSTAIN: 0.35, ADSR_RELEASE: 0.5}),
+        fundamental(vca, "VCA-1", columns[4], 1),
+        fundamental(total, "Sum", columns[5], 1, **{SUM_LEVEL: 0.3})]
+    c = first_cable
+    cables = [
+        cable(c, lfo, LFO_SQUARE_OUT, weft_id, WEFT.input["CLOCK_INPUT"]),
+        cable(c + 1, weft_id, WEFT.output["VALUES_OUTPUT"], vco, VCO_PITCH_IN),
+        cable(c + 2, weft_id, WEFT.output["GATES_OUTPUT"], adsr, ADSR_GATE_IN),
+        cable(c + 3, vco, SAW_OUTPUT, vcf, VCF_IN),
+        cable(c + 4, adsr, ADSR_OUT, vcf, VCF_FREQ_IN),
+        cable(c + 5, vcf, VCF_LOWPASS_OUT, vca, VCA_IN),
+        cable(c + 6, adsr, ADSR_OUT, vca, VCA_CV_IN),
+        cable(c + 7, vca, VCA_OUT, total, SUM_IN)]
+    return modules, cables, total
+
+
+# Weft by itself: a weave where one value of seven is open, and every channel takes the next note each time it comes round.
+ALONE_WEFT = params(WEFT, SLANT_PARAM=3, SPEED_PARAM=1, MODULO_PARAM=7, WIDTH_PARAM=0.15, NOTES_PARAM=1)
+
+
+def weft_alone(listen):
+    """Weft with no Filterdirk anywhere. For listening the voices go to Audio; for
+    measuring they go into a core, which reports what it hears."""
+    voice, cables, total = weft_voice(2, 0, 1)
+    if listen:
+        return patch([module(2, "Weft", 0, 0, ALONE_WEFT)] + voice + [audio(9, 72 / PANEL_HP, 1)],
+                     cables + [cable(20, total, SUM_OUT, 9, 0), cable(21, total, SUM_OUT, 9, 1)])
+    return patch([module(2, "Weft", 0, 0, ALONE_WEFT)] + voice + [module(1, "Filterdirk", 0, 3, params(CORE, SOURCE_PARAM=EXTERNAL))],
+                 cables + [cable(20, total, SUM_OUT, 1, CORE.input["IN_INPUT"])])
 
 
 def cable(cable_id, from_module, output, to_module, to_input):
@@ -152,6 +209,21 @@ EXAMPLES = {
         audio(9, 2, 0)],
         [cable(1, 1, CORE.output["LEFT_OUTPUT"], 11, CORE.input["IN_INPUT"]),
          cable(2, 12, IO.output["GATES_OUTPUT"], 13, BANDS.input["LEVEL_INPUT"])] + to_audio(11, 9, 3)),
+
+    # Weft under an oscillator-bank core: a weave of open and shut notes that the
+    # core's LFO steps through, eight ticks a second. Turn SLANT and MODULO for
+    # other weaves, WIDTH for how many notes sound, SPEED to the left to run it back.
+    "09 Weave": patch([
+        module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=OSCILLATORS, RESONANCE_PARAM=0.3, LFO_RATE_PARAM=3.0, DRIVE_PARAM=0.8)),
+        module(2, "Weft", 0, 1, params(WEFT, SLANT_PARAM=3, SPEED_PARAM=1, MODULO_PARAM=7, WIDTH_PARAM=0.3)),
+        module(3, "FilterdirkPan", 0, 2, params(PAN, SCATTER_PARAM=0.35, RATE_PARAM=-2.5)),
+        audio(9, 1, 0)], to_audio(1, 9)),
+
+    # Weft with no Filterdirk at all, playing sixteen voices of VCV's Fundamental:
+    # an LFO is its clock, its notes pitch a polyphonic oscillator and its gates
+    # open an envelope per voice. Try WIDTH for more voices at once, SLANT and
+    # MODULO for other weaves, EACH with a few of the small knobs for voices that drift apart.
+    "10 Weft alone": weft_alone(listen=True),
 }
 
 # What the link test sets, and test/verify.py expects to arrive at the core.
@@ -161,15 +233,16 @@ NOISE_CORE = params(CORE, SOURCE_PARAM=NOISE, LFO_RATE_PARAM=3.0)
 
 
 def tower(layout):
-    """Core, Bands, Seq, Pan, Mod and I/O in one of three arrangements, for the panel test."""
-    places = {"row": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0)], "stack": [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5)],
-              "mixed": [(0, 1), (1, 1), (1, 0), (2, 1), (1, 2)]}[layout]
+    """Core, Bands, Seq, Pan, Mod, I/O and Weft in one of three arrangements, for the panel test."""
+    places = {"row": [(1, 0), (2, 0), (3, 0), (4, 0), (5, 0), (6, 0)], "stack": [(0, 1), (0, 2), (0, 3), (0, 4), (0, 5), (0, 6)],
+              "mixed": [(0, 1), (1, 1), (1, 0), (2, 1), (1, 2), (2, 0)]}[layout]
     return patch([module(1, "Filterdirk", 0, 0),
                   module(2, "FilterdirkBands", *places[0]),
                   module(3, "FilterdirkSeq", *places[1]),
                   module(4, "FilterdirkPan", *places[2]),
                   module(5, "FilterdirkMod", *places[3]),
-                  module(6, "FilterdirkIO", *places[4])])
+                  module(6, "FilterdirkIO", *places[4]),
+                  module(7, "Weft", *places[5])])
 
 
 TESTS = {
@@ -255,6 +328,66 @@ TESTS = {
         module(2, "FilterdirkIO", 0, 1, params(IO, THRESHOLD_PARAM=0.3)),
         module(3, "FilterdirkBands", 0, 2)],
         [cable(1, 2, IO.output["GATE_OUTPUTS"] + 8, 3, BANDS.input["MUTE_INPUT"])]),
+    # Weft below a core, every fourth channel open and standing still: bands 1 and 9 play, 2 and 4 are shut.
+    "weft_comb": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "Weft", 0, 1, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=4, WIDTH_PARAM=0.25))]),
+    # The same with EACH on and channel 2 counting to 6: a quarter of 6 is two values, so band 2 opens as well.
+    "weft_each": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "Weft", 0, 1, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=4, WIDTH_PARAM=0.25, EACH_PARAM=1,
+                                       TRIM_PARAMS={1: 2}))]),
+    # Width at 1: every channel open, the bank plays as it does without Weft. The reference for the next one.
+    "weft_open": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "Weft", 0, 1, params(WEFT, WIDTH_PARAM=1))]),
+    # All sixteen open on every other tick of the core's LFO (8 Hz): half the time, so about half the power.
+    "weft_pulse": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "Weft", 0, 1, params(WEFT, SLANT_PARAM=0, SPEED_PARAM=1, MODULO_PARAM=2, WIDTH_PARAM=0.5))]),
+    # Weft standing apart, two rows down: the comb through a cable from GATES into the mutes of Bands.
+    # An open channel mutes its band, so the picture is the other way round.
+    "weft_cable": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "FilterdirkBands", 0, 1),
+        module(3, "Weft", 0, 3, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=4, WIDTH_PARAM=0.25))],
+        [cable(1, 3, WEFT.output["GATES_OUTPUT"], 2, BANDS.input["MUTE_INPUT"])]),
+    # The comb again with DEPTH at half: the shut bands are half open.
+    "weft_depth": patch([
+        module(1, "Filterdirk", 0, 0, NOISE_CORE),
+        module(2, "Weft", 0, 1, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=4, WIDTH_PARAM=0.25, DEPTH_PARAM=0.5))]),
+    # From here on Weft stands alone: no core in the patch, and it is read from its own output jacks.
+    # A Mod running at 8 Hz is its clock. All channels open, outputs as triggers.
+    "weft_alone_clock": patch([
+        module(3, "FilterdirkMod", 0, 0, params(MOD, RATE_PARAM=3)),
+        module(2, "Weft", 1, 0, params(WEFT, SLANT_PARAM=0, SPEED_PARAM=1, MODULO_PARAM=16, WIDTH_PARAM=1, GATE_MODE_PARAM=1))],
+        [cable(1, 3, MOD.output["CHANNEL_OUTPUTS"], 2, WEFT.input["CLOCK_INPUT"])]),
+    # The same clock, and channel 2 of Mod at 1 Hz into RESET: the count never gets past a second's worth of ticks.
+    "weft_alone_reset": patch([
+        module(3, "FilterdirkMod", 0, 0, params(MOD, RATE_PARAM=3, FIRST_PARAMS={1: 0.2})),
+        module(2, "Weft", 1, 0, params(WEFT, SLANT_PARAM=0, SPEED_PARAM=1, MODULO_PARAM=16, WIDTH_PARAM=1))],
+        [cable(1, 3, MOD.output["CHANNEL_OUTPUTS"], 2, WEFT.input["CLOCK_INPUT"]),
+         cable(2, 3, MOD.output["CHANNEL_OUTPUTS"] + 1, 2, WEFT.input["RESET_INPUT"])]),
+    # A steady 10 V (the gate of a Weft that is wide open) into MODULO, its amount at half: 8 becomes 15.
+    "weft_alone_cv": patch([
+        module(3, "Weft", 0, 0, params(WEFT, WIDTH_PARAM=1)),
+        module(2, "Weft", 1, 0, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=8, MODULO_CV_PARAM=0.5))],
+        [cable(1, 3, WEFT.output["GATE_OUTPUTS"], 2, WEFT.input["MODULO_INPUT"])]),
+    # The amount at minus a half: 8 becomes 1, which is held at 2.
+    "weft_alone_cv_inverted": patch([
+        module(3, "Weft", 0, 0, params(WEFT, WIDTH_PARAM=1)),
+        module(2, "Weft", 1, 0, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=8, MODULO_CV_PARAM=-0.5))],
+        [cable(1, 3, WEFT.output["GATE_OUTPUTS"], 2, WEFT.input["MODULO_INPUT"])]),
+    # The same 10 V into WIDTH with the amount fully the other way: a width of 1 becomes 0, every gate low.
+    "weft_alone_width": patch([
+        module(3, "Weft", 0, 0, params(WEFT, WIDTH_PARAM=1)),
+        module(2, "Weft", 1, 0, params(WEFT, WIDTH_PARAM=1, WIDTH_CV_PARAM=-1))],
+        [cable(1, 3, WEFT.output["GATE_OUTPUTS"], 2, WEFT.input["WIDTH_INPUT"])]),
+    # Notes, standing still: channels 1 to 4 are in round 0, channels 13 to 16 in round 3.
+    "weft_alone_notes": patch([
+        module(2, "Weft", 0, 0, params(WEFT, SLANT_PARAM=1, SPEED_PARAM=0, MODULO_PARAM=4, NOTES_PARAM=1))]),
+    # The listening patch "10 Weft alone", with its sound into a core that reports what arrives.
+    "weft_alone_voice": weft_alone(listen=False),
     "pan_hard_left": patch([
         module(1, "Filterdirk", 0, 0, params(CORE, SOURCE_PARAM=NOISE)),
         module(3, "FilterdirkPan", 0, 1, params(PAN, PAN_PARAMS=all_bands(-1)))]),

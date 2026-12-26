@@ -26,7 +26,8 @@ def _enum(header_text, enum_name):
     if not body:
         raise ValueError("no enum %s" % enum_name)
     ids, index = {}, 0
-    for item in re.findall(r"ENUMS\(\s*\w+\s*,\s*[\w:]+\s*\)|\w+", body.group(1)):
+    names = re.sub(r"//[^\n]*", "", body.group(1))   # a comment between the names is not a name
+    for item in re.findall(r"ENUMS\(\s*\w+\s*,\s*[\w:]+\s*\)|\w+", names):
         many = re.match(r"ENUMS\(\s*(\w+)\s*,\s*([\w:]+)\s*\)", item)
         if many:
             ids[many.group(1)] = index
@@ -53,3 +54,4 @@ SEQ = Module("FilterdirkSeq.hpp")
 PAN = Module("FilterdirkPan.hpp")
 MOD = Module("FilterdirkMod.hpp")
 IO = Module("FilterdirkIO.hpp")
+WEFT = Module("Weft.hpp")

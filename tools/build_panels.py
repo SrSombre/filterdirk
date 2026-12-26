@@ -130,9 +130,18 @@ def io():
             + output_plate(131, master_y - 8.6, 37.5, 14.8))           # all sends, all gates
 
 
+def weft():
+    master_y, cv_y = 85, 101              # as in src/Weft.cpp
+    cv_x = (11, 31, 51, 87, 107)          # the five knobs that take a control voltage; the jack sits 4.5 to the left
+    rings = "".join(control_ring(x - 4.5, cv_y) for x in cv_x)
+    return (band_columns(58.5) + rule(74) + rings
+            + output_plate(1.2, 110, PANEL_WIDTH - 2.4, 14.2)          # sixteen gates
+            + output_plate(145.5, cv_y - 8.6, 25.6, 14.8))             # all gates, all values
+
+
 def main():
     panels = {"Filterdirk": core(), "FilterdirkBands": bands(), "FilterdirkSeq": seq(), "FilterdirkPan": pan(), "FilterdirkMod": mod(),
-              "FilterdirkIO": io()}
+              "FilterdirkIO": io(), "Weft": weft()}
     for name, shapes in panels.items():
         (RES / (name + ".svg")).write_text(panel(shapes))
     print("wrote %d panels" % len(panels))

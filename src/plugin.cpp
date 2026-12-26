@@ -10,4 +10,5 @@ void init(Plugin* p) {
     p->addModel(modelFilterdirkPan);
     p->addModel(modelFilterdirkMod);
     p->addModel(modelFilterdirkIO);
+    p->addModel(modelWeft);
 }

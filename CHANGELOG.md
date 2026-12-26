@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.0
+
+- **Weft**: a pattern generator. One count and a line of modulo arithmetic give sixteen gates and sixteen stepped voltages: stripes, diagonals and weaves, with a modulo per channel when you want the channels to drift apart. The voltages can come out as notes in the tuning of the filter bank, every control input has its own amount knob, and the screen says after how many ticks the pattern repeats. Next to a Filterdirk core it opens and closes the bands without cables; without one it works on its own.
+- Two more example patches, for Weft: one under a core, one with no Filterdirk at all.
+
 ## 2.2.1
 
 - The plugin is now called dirk.works (slug `dirkworks`), after the brand, so that it can hold other modules later. The modules keep their names. A patch saved with 2.2.0 or older does not find its modules: open the `.vcv` file in a text editor and change `"plugin": "Filterdirk"` to `"plugin": "dirkworks"`.

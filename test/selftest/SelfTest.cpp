@@ -54,4 +54,59 @@ void fdSelfTestAudio(Filterdirk& core) {
     *s = Stats();
     s->coreId = id;
 }
+
+// ── Weft: read from its output jacks, as a cable would ────────────────────────
+#include "Weft.hpp"
+
+namespace {
+
+struct WeftStats {
+    int64_t id = -1;
+    int samples = 0;
+    int64_t highestTick = 0;
+    bool wasHigh = false;
+    int rises = 0, highSamples = 0;   // of the gate of channel 1
+};
+const int MAX_WEFTS = 4;
+WeftStats weftTable[MAX_WEFTS];
+
+WeftStats* weftStatsFor(int64_t id) {
+    for (WeftStats& s : weftTable)
+        if (s.id == id) return &s;
+    for (WeftStats& s : weftTable)
+        if (s.id < 0) {
+            s.id = id;
+            return &s;
+        }
+    return nullptr;
+}
+
+}   // namespace
+
+void fdSelfTestWeft(Weft& weft) {
+    WeftStats* s = weftStatsFor(weft.id);
+    if (!s) return;
+    const float HIGH = 5.f;
+    rack::engine::Output& gates = weft.outputs[Weft::GATES_OUTPUT];
+    rack::engine::Output& values = weft.outputs[Weft::VALUES_OUTPUT];
+    int64_t tick = weft.shown.tick.load();
+    s->highestTick = std::max(s->highestTick, tick);
+    bool high = weft.outputs[Weft::GATE_OUTPUTS].getVoltage() > HIGH;
+    if (high && !s->wasHigh) s->rises++;
+    if (high) s->highSamples++;
+    s->wasHigh = high;
+    float rate = APP->engine->getSampleRate();
+    if (++s->samples < (int)rate) return;
+
+    unsigned mask = 0;
+    for (int c = 0; c < fd::NUM_BANDS; c++)
+        if (gates.getVoltage(c) > HIGH) mask |= 1u << c;
+    INFO("FD_SELFTEST weft %lld linked=%d tick=%lld highest=%lld gates=%04x rises=%d high_ms=%.2f v1=%.3f v2=%.3f v3=%.3f v15=%.3f v16=%.3f",
+         (long long)weft.id, weft.linked ? 1 : 0, (long long)tick, (long long)s->highestTick, mask, s->rises,
+         s->rises ? 1000.f * s->highSamples / s->rises / rate : 0.f, values.getVoltage(0), values.getVoltage(1), values.getVoltage(2),
+         values.getVoltage(14), values.getVoltage(15));
+    int64_t id = s->id;
+    *s = WeftStats();
+    s->id = id;
+}
 #endif

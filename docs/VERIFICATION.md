@@ -3,7 +3,7 @@
 Written by `python3 test/verify.py`. Every row is measured; none is judged by ear.
 Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceiling of the output stage.
 
-**133 checks, 0 failed.**
+**160 checks, 0 failed.**
 
 ## Unit tests
 
@@ -99,7 +99,7 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | full FM from a channel at zero slows the next three octaves: 4 cycles against 32 | pass |
 | FM DEPTH at zero leaves the speed alone: 8 cycles in 8 s | pass |
 | values that are not a number never leave a channel | pass |
-| sixteen channels with FM cost 0.81% of one core at 48 kHz on this machine | pass |
+| sixteen channels with FM cost 0.61% of one core at 48 kHz on this machine | pass |
 | every band sent out and brought straight back: the same mix one sample later (largest difference 3e-08) | pass |
 | white noise, all sixteen bands back 3 samples late: -0.00 dB; only every other band, 1 sample late: -0.62 dB, 3 samples: -1.59 dB | pass |
 | all bands taken out of the mix: the output glides to silence (-240 dB), band 9 still plays on its send (-37 dB) | pass |
@@ -113,7 +113,20 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 | a level wobbling 3 dB around the threshold opens the gate once, not ten times (1) | pass |
 | as triggers: one pulse of 1 ms each time the band gets loud (2 pulses, 1.00 ms each) | pass |
 | a level or a threshold that is not a number leaves every gate low | pass |
-| 1.53% of one core at 48 kHz on this machine | pass |
+| slant alone: every fourth channel open, and it stands still (channels 1111) | pass |
+| speed alone: all sixteen open together on every fourth tick, shut in between | pass |
+| slant and speed: one open channel walks across, a step per tick, and the other way with speed the other way | pass |
+| a slant that shares no divisor with the modulo gives every value once over the channels | pass |
+| each its own modulo: a channel counting to 4 and one counting to 3 meet every 12 ticks (10 times in 120), with ONE they move together (30) | pass |
+| the ends: a modulo stays between 2 and 16, width at 0 shuts all and at 1 opens all, a width that is not a number shuts all, counting backwards stays in range | pass |
+| the value as a voltage: a modulo of 5 gives five steps, 0, 0.25 .. 1, then round again | pass |
+| width is a share: a quarter opens 2 of 8, 2 of 7 and 1 of 2 (2, 2, 1) | pass |
+| how long until it repeats: 1 tick standing still, 8 for speed 3 in 8, 4 for speed 6 in 8, and 60 for channels counting to 3, 4 and 5 (counted: 1, 8, 4, 60) | pass |
+| the notes take longer to repeat than the gates: 64 ticks for speed 3 in 8, and at speed 8 in 8 the gates stand still while the notes repeat every 8 (counted: 64 and 8) | pass |
+| the note is the round: a channel that opens every fourth tick plays note 0, 1, 2, 3 and starts again, the note holds through the round; two values wide, up or down, the note changes on the tick the channel opens and never while it sounds | pass |
+| SPEED turned while it runs: after 1003 ticks the value is 3, one tick back gives 2, a tick at speed 3 gives 5, speed 0 holds 5, and a reset starts at 0 | pass |
+| as notes: middle C is 0 V, an octave up 1 V, band 1 of Filterdirk -2.08 V and band 3 an octave above it (-1.08 V) | pass |
+| 1.34% of one core at 48 kHz on this machine | pass |
 
 ## Link
 
@@ -126,9 +139,9 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| arrangement 'row': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut and threshold | all six linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px | pass |
-| arrangement 'stack': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut and threshold | all six linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px | pass |
-| arrangement 'mixed': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut and threshold | all six linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px | pass |
+| arrangement 'row': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut, threshold and Weft | all seven linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px; Weft modulo 8 to 9 over 60 px | pass |
+| arrangement 'stack': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut, threshold and Weft | all seven linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px; Weft modulo 8 to 9 over 60 px | pass |
+| arrangement 'mixed': draw, morph pad, knobs, switch, faders, mute, steps, pan, modulators, cut, threshold and Weft | all seven linked; fader 0.71 to 0.42 over 80 px; pan knob -0.50 to -0.02 over 200 px; Mod knob 0.50 to 0.57 over 60 px; I/O threshold 0.54 to 0.61 over 60 px; Weft modulo 8 to 9 over 60 px | pass |
 
 ## Mod
 
@@ -143,32 +156,56 @@ Levels are relative to 5 V (0 dB). A peak is linear, where 2.0 is the 10 V ceili
 
 | Check | Measured | Result |
 |---|---|---|
-| nothing patched: linked, and the bank plays as it does without it | peak 1.47, L -8 dB, R -8 dB, loudest second -8 dB | pass |
-| all sixteen bands out through SENDS and back into RETURNS on one cable: the same sound | -0.05 dB against nothing patched | pass |
+| nothing patched: linked, and the bank plays as it does without it | peak 1.46, L -8 dB, R -8 dB, loudest second -8 dB | pass |
+| all sixteen bands out through SENDS and back into RETURNS on one cable: the same sound | +0.05 dB against nothing patched | pass |
 | silence into RETURNS replaces every band: silence out | L -118 dB, R -118 dB | pass |
-| the same with RETURN at zero: the bands themselves stay | +0.00 dB against nothing patched | pass |
-| fifteen bands cut, band 9 through its own send and return jacks: one band is left | -15.5 dB against all sixteen | pass |
+| the same with RETURN at zero: the bands themselves stay | +0.05 dB against nothing patched | pass |
+| fifteen bands cut, band 9 through its own send and return jacks: one band is left | -15.6 dB against all sixteen | pass |
 | every band cut: the mix is silent | L -120 dB, R -120 dB | pass |
 | GATES into the mutes of Bands, threshold under the noise: every gate is high and mutes its band | bands 1, 2, 4 and 9 x0, x0, x0, x0 | pass |
 | the same with the threshold above the noise: no gate, no mute | bands 1, 2, 4 and 9 x1, x1, x1, x1 | pass |
 | band 9's own gate jack into the mutes: one gate mutes all | bands 1, 2, 4 and 9 x0, x0, x0, x0 | pass |
 
+## Weft
+
+| Check | Measured | Result |
+|---|---|---|
+| below a core, every fourth channel open and standing still: bands 1 and 9 play, 2 and 4 are shut | bands 1, 2, 4 and 9 x1, x0, x0, x1 | pass |
+| the same with EACH on and channel 2 counting to 6: band 2 opens as well | bands 1, 2, 4 and 9 x1, x1, x0, x1 | pass |
+| standing apart, the comb through a cable from GATES into the mutes of Bands: the open channels mute | bands 1, 2, 4 and 9 x0, x1, x1, x0 | pass |
+| WIDTH at 1: every band open, the bank plays | peak 1.51, L -8 dB, R -8 dB, loudest second -8 dB | pass |
+| all sixteen open on every other tick of the core's LFO: the bank plays half the time | -3.2 dB against all open (-3 dB is half the power) | pass |
+| the comb with DEPTH at half: the shut bands are half open | bands 1, 2, 4 and 9 x1.00, x0.50, x0.50, x1.00 | pass |
+
+## Weft by itself
+
+| Check | Measured | Result |
+|---|---|---|
+| no core, a Mod at 8 Hz into CLOCK, outputs as triggers: 8 ticks a second, 8 pulses of 1 ms on gate 1 | 8 ticks and 8 pulses in the last second, 1.02 ms each | pass |
+| the same clock with a 1 Hz reset: the count starts again every second | highest tick reached in each second: 8, 8, 8, 8 | pass |
+| a steady 10 V into MODULO with its amount at half: 8 becomes 15, read from VALUES | channel 2 at 0.71 V (10/14 expected), channel 15 at 10.0 V, channel 16 back at 0.0 V | pass |
+| the amount at minus a half: 8 becomes 1, held at the least of 2 | channels 1, 2, 3 and 16 at 0, 10, 0 and 10 V | pass |
+| 10 V into WIDTH with its amount fully the other way: a width of 1 becomes 0 and every gate is low | gates 0000 | pass |
+| NOTES, standing still with a modulo of 4: channels 1 to 3 play band 1 of Filterdirk, channels 15 and 16 band 4 | channel 1 at -2.08 V (B1 is -2.08), channel 16 at -0.67 V (E3 is -0.67) | pass |
+| the listening patch: an LFO of Fundamental clocks it, its notes and gates play sixteen voices, and sound arrives | 4 ticks a second; into a core for measuring: peak 0.51, L -22 dB, R -21 dB, loudest second -21 dB | pass |
+
 ## Pan
 
 | Check | Measured | Result |
 |---|---|---|
-| all bands hard left: the right channel is silent | peak 1.74, L -5 dB, R -120 dB, loudest second -5 dB | pass |
-| Pan bypassed: the core's own stereo spread is back | peak 1.50, L -8 dB, R -8 dB, loudest second -8 dB | pass |
+| all bands hard left: the right channel is silent | peak 1.72, L -5 dB, R -120 dB, loudest second -5 dB | pass |
+| Pan bypassed: the core's own stereo spread is back | peak 1.49, L -8 dB, R -8 dB, loudest second -8 dB | pass |
 
 ## Example patches
 
 | Check | Measured | Result |
 |---|---|---|
 | 01 Fifths arpeggio | linked, panned, the sequencer opens and closes band 5, peak 1.35, L -9 dB, R -9 dB, loudest second -8 dB | pass |
-| 02 Resonator rain | linked, panned, peak 1.65, L -26 dB, R -25 dB, loudest second -12 dB | pass |
+| 02 Resonator rain | linked, panned, peak 1.69, L -25 dB, R -30 dB, loudest second -12 dB | pass |
 | 03 Scanner drone | the core alone, peak 0.61, L -12 dB, R -12 dB, loudest second -12 dB | pass |
-| 04 Rhythm vocoder | both towers linked; bursts peak 1.28, L -37 dB, R -43 dB, loudest second -14 dB; vocoded chord peak 1.69, L -30 dB, R -35 dB, loudest second -8 dB | pass |
+| 04 Rhythm vocoder | both towers linked; bursts peak 1.30, L -37 dB, R -43 dB, loudest second -16 dB; vocoded chord peak 1.71, L -31 dB, R -35 dB, loudest second -10 dB | pass |
 | 05 Saw through the bank | an oscillator from Fundamental into IN; linked, panned, the sequencer opens and closes band 5, peak 1.23, L -4 dB, R -12 dB, loudest second -4 dB | pass |
-| 06 Wave through the chord | Mod and Pan linked, peak 1.36, L -9 dB, R -10 dB, loudest second -8 dB | pass |
-| 07 Sixteen envelopes | Mod linked, envelopes fired by the core, peak 1.70, L -13 dB, R -12 dB, loudest second -10 dB | pass |
-| 08 Gated chord | both towers linked; bursts peak 1.28, L -31 dB, R -39 dB, loudest second -16 dB; the chord, its bands fully open or shut by the gates, peak 1.31, L -20 dB, R -27 dB, loudest second -12 dB | pass |
+| 06 Wave through the chord | Mod and Pan linked, peak 1.35, L -9 dB, R -10 dB, loudest second -8 dB | pass |
+| 07 Sixteen envelopes | Mod linked, envelopes fired by the core, peak 1.51, L -13 dB, R -12 dB, loudest second -11 dB | pass |
+| 08 Gated chord | both towers linked; bursts peak 1.28, L -56 dB, R -64 dB, loudest second -16 dB; the chord, its bands fully open or shut by the gates, peak 1.31, L -120 dB, R -120 dB, loudest second -12 dB | pass |
+| 09 Weave | Weft and Pan linked, the notes fully open or shut by the weave, peak 1.35, L -11 dB, R -11 dB, loudest second -10 dB | pass |
